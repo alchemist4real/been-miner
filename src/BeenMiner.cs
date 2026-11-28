@@ -146,7 +146,7 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.3";
+        private const string AppVersion = "1.0.4";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]

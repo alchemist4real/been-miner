@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -11,6 +14,9 @@ namespace BeenMinerInstaller
 {
     public class SetupForm : Form
     {
+        private const string FallbackVersion = "1.0.4";
+        private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
+
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
@@ -25,7 +31,8 @@ namespace BeenMinerInstaller
         public SetupForm()
         {
             this.Text = "Been Miner Setup";
-            this.Size = new Size(520, 390);
+            this.AutoScaleMode = AutoScaleMode.Font;
+            this.Size = new Size(520, 395);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -62,7 +69,7 @@ namespace BeenMinerInstaller
             title.AutoSize = true;
 
             Label sub = new Label();
-            sub.Text = "Standalone Installer  |  Zero Dependencies Required";
+            sub.Text = "Always Installs Latest Release  |  Zero Dependencies Required";
             sub.Font = new Font("Segoe UI", 8.5f);
             sub.ForeColor = Color.FromArgb(100, 116, 139);
             sub.Location = new Point(74, 41);
@@ -123,15 +130,16 @@ namespace BeenMinerInstaller
             _progress.Size = new Size(466, 16);
 
             _lblStatus = new Label();
-            _lblStatus.Text = "Ready to install on this PC.";
+            _lblStatus.Text = "Ready to install latest release on this PC.";
             _lblStatus.ForeColor = Color.FromArgb(100, 116, 139);
             _lblStatus.Location = new Point(24, 276);
-            _lblStatus.AutoSize = true;
+            _lblStatus.Size = new Size(466, 20);
+            _lblStatus.AutoEllipsis = true;
 
             _btnInstall = new Button();
             _btnInstall.Text = "Install";
             _btnInstall.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
-            _btnInstall.Location = new Point(370, 304);
+            _btnInstall.Location = new Point(370, 306);
             _btnInstall.Size = new Size(120, 34);
             _btnInstall.FlatStyle = FlatStyle.Flat;
             _btnInstall.FlatAppearance.BorderSize = 0;
@@ -141,7 +149,7 @@ namespace BeenMinerInstaller
 
             Button btnCancel = new Button();
             btnCancel.Text = "Cancel";
-            btnCancel.Location = new Point(268, 304);
+            btnCancel.Location = new Point(268, 306);
             btnCancel.Size = new Size(92, 34);
             btnCancel.FlatStyle = FlatStyle.Flat;
             btnCancel.BackColor = Color.White;
@@ -167,7 +175,7 @@ namespace BeenMinerInstaller
             try
             {
                 _lblStatus.Text = "Creating directories...";
-                _progress.Value = 20;
+                _progress.Value = 15;
                 Application.DoEvents();
 
                 Directory.CreateDirectory(targetDir);
@@ -179,16 +187,71 @@ namespace BeenMinerInstaller
                 string icoDest = Path.Combine(targetDir, "been-miner.ico");
                 string setupCopy = Path.Combine(targetDir, "BeenMiner-Setup.exe");
 
-                _lblStatus.Text = "Extracting BeenMiner.exe...";
-                _progress.Value = 50;
+                // Stop any running BeenMiner before overwriting
+                foreach (Process p in Process.GetProcessesByName("BeenMiner"))
+                {
+                    try { p.Kill(); p.WaitForExit(2000); } catch { }
+                }
+
+                string installedVersion = FallbackVersion;
+                bool downloadedLatest = false;
+
+                _lblStatus.Text = "Checking GitHub for latest BeenMiner.exe...";
+                _progress.Value = 35;
                 Application.DoEvents();
 
-                ExtractResource("BeenMiner.exe", exeDest);
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "BeenMinerSetup/" + FallbackVersion);
+                        string json = wc.DownloadString(LatestReleaseApi);
+                        JavaScriptSerializer js = new JavaScriptSerializer();
+                        Dictionary<string, object> rel = js.Deserialize<Dictionary<string, object>>(json);
+                        if (rel != null && rel.ContainsKey("assets") && rel["assets"] is System.Collections.ArrayList)
+                        {
+                            string tag = rel.ContainsKey("tag_name") ? Convert.ToString(rel["tag_name"]).Trim().TrimStart('v', 'V') : FallbackVersion;
+                            string exeUrl = null;
+                            foreach (object item in (System.Collections.ArrayList)rel["assets"])
+                            {
+                                Dictionary<string, object> asset = item as Dictionary<string, object>;
+                                if (asset != null && Convert.ToString(asset["name"]).Equals("BeenMiner.exe", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    exeUrl = Convert.ToString(asset["browser_download_url"]);
+                                    break;
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(exeUrl))
+                            {
+                                _lblStatus.Text = "Downloading latest BeenMiner v" + tag + "...";
+                                _progress.Value = 60;
+                                Application.DoEvents();
+                                wc.DownloadFile(exeUrl, exeDest);
+                                installedVersion = tag;
+                                downloadedLatest = true;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fallback to bundled BeenMiner.exe if offline
+                }
+
+                if (!downloadedLatest)
+                {
+                    _lblStatus.Text = "Extracting bundled BeenMiner.exe (offline fallback)...";
+                    _progress.Value = 60;
+                    Application.DoEvents();
+                    ExtractResource("BeenMiner.exe", exeDest);
+                }
+
                 ExtractResource("been-miner.ico", icoDest);
                 File.Copy(Application.ExecutablePath, setupCopy, true);
 
-                _lblStatus.Text = "Creating shortcuts...";
-                _progress.Value = 80;
+                _lblStatus.Text = "Creating shortcuts & registering version v" + installedVersion + "...";
+                _progress.Value = 85;
                 Application.DoEvents();
 
                 if (_chkDesktop.Checked)
@@ -203,11 +266,10 @@ namespace BeenMinerInstaller
                     CreateShortcut(Path.Combine(smDir, "Been Miner.lnk"), exeDest, icoDest, targetDir);
                 }
 
-                // Register in Windows Add/Remove Programs
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\BeenMiner"))
                 {
                     key.SetValue("DisplayName", "Been Miner");
-                    key.SetValue("DisplayVersion", "1.0.0");
+                    key.SetValue("DisplayVersion", installedVersion);
                     key.SetValue("Publisher", "Been Miner");
                     key.SetValue("DisplayIcon", icoDest);
                     key.SetValue("InstallLocation", targetDir);
@@ -217,7 +279,7 @@ namespace BeenMinerInstaller
                 }
 
                 _progress.Value = 100;
-                _lblStatus.Text = "Installation complete!";
+                _lblStatus.Text = "Installed Been Miner v" + installedVersion + "!";
                 Application.DoEvents();
 
                 if (_chkLaunch.Checked)
@@ -226,7 +288,7 @@ namespace BeenMinerInstaller
                 }
                 else
                 {
-                    MessageBox.Show("Been Miner was successfully installed to:\n" + targetDir, "Been Miner Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("Been Miner v" + installedVersion + " was successfully installed to:\n" + targetDir, "Been Miner Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 this.Close();
             }

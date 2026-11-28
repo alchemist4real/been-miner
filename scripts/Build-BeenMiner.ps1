@@ -40,6 +40,7 @@ Write-Host "[BUILD] Compiled BeenMiner.exe" -ForegroundColor Green
     /r:System.dll `
     /r:System.Drawing.dll `
     /r:System.Windows.Forms.dll `
+    /r:System.Web.Extensions.dll `
     "$SetupSrc"
 
 if ($LASTEXITCODE -ne 0) { throw "BeenMiner-Setup.exe compilation failed" }
