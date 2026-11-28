@@ -14,7 +14,7 @@ namespace BeenMinerInstaller
 {
     public class SetupForm : Form
     {
-        private const string FallbackVersion = "1.0.4";
+        private const string FallbackVersion = "1.0.5";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]

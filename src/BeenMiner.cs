@@ -146,7 +146,7 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.4";
+        private const string AppVersion = "1.0.5";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]
@@ -297,6 +297,7 @@ namespace BeenMiner
 
         private void InitializeComponent()
         {
+            this.SuspendLayout();
             this.Text = "Been Miner";
             this.AutoScaleMode = AutoScaleMode.Font;
             this.ClientSize = new Size(948, 820);
@@ -309,8 +310,8 @@ namespace BeenMiner
 
             // White Minimalist Header
             Panel pnlHeader = new Panel();
+            pnlHeader.Size = new Size(948, 72);
             pnlHeader.Dock = DockStyle.Top;
-            pnlHeader.Height = 72;
             pnlHeader.BackColor = BgCard;
             pnlHeader.Paint += delegate(object s, PaintEventArgs pe)
             {
@@ -342,17 +343,13 @@ namespace BeenMiner
             lblSub.AutoSize = true;
             lblSub.Location = new Point(70, 41);
 
-            Button btnUpdate = new Button();
-            btnUpdate.Text = "Update App";
-            btnUpdate.Size = new Size(108, 28);
-            btnUpdate.Location = new Point(700, 22);
-            btnUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnUpdate.FlatStyle = FlatStyle.Flat;
-            btnUpdate.FlatAppearance.BorderColor = BorderSubtle;
-            btnUpdate.BackColor = BgCanvas;
-            btnUpdate.ForeColor = TextPrimary;
-            btnUpdate.Font = new Font("Segoe UI", 8.5f);
-            btnUpdate.Click += delegate { CheckForUpdatesAsync(false); };
+            FlowLayoutPanel pnlHeaderRight = new FlowLayoutPanel();
+            pnlHeaderRight.Dock = DockStyle.Right;
+            pnlHeaderRight.AutoSize = true;
+            pnlHeaderRight.WrapContents = false;
+            pnlHeaderRight.FlowDirection = FlowDirection.RightToLeft;
+            pnlHeaderRight.Padding = new Padding(0, 20, 20, 0);
+            pnlHeaderRight.BackColor = Color.Transparent;
 
             _lblStatusBadge = new Label();
             _lblStatusBadge.Text = "  IDLE  ";
@@ -360,20 +357,32 @@ namespace BeenMiner
             _lblStatusBadge.BackColor = Color.FromArgb(241, 245, 249);
             _lblStatusBadge.ForeColor = TextMuted;
             _lblStatusBadge.AutoSize = true;
-            _lblStatusBadge.Padding = new Padding(8, 4, 8, 4);
-            _lblStatusBadge.Location = new Point(820, 22);
-            _lblStatusBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _lblStatusBadge.Padding = new Padding(8, 5, 8, 5);
+            _lblStatusBadge.Margin = new Padding(10, 0, 0, 0);
+
+            Button btnUpdate = new Button();
+            btnUpdate.Text = "Update App";
+            btnUpdate.Size = new Size(108, 30);
+            btnUpdate.FlatStyle = FlatStyle.Flat;
+            btnUpdate.FlatAppearance.BorderColor = BorderSubtle;
+            btnUpdate.BackColor = BgCanvas;
+            btnUpdate.ForeColor = TextPrimary;
+            btnUpdate.Font = new Font("Segoe UI Semibold", 8.5f);
+            btnUpdate.Margin = new Padding(0, 0, 0, 0);
+            btnUpdate.Click += delegate { CheckForUpdatesAsync(false); };
+
+            pnlHeaderRight.Controls.Add(_lblStatusBadge);
+            pnlHeaderRight.Controls.Add(btnUpdate);
 
             pnlHeader.Controls.Add(picLogo);
             pnlHeader.Controls.Add(lblTitle);
             pnlHeader.Controls.Add(lblSub);
-            pnlHeader.Controls.Add(btnUpdate);
-            pnlHeader.Controls.Add(_lblStatusBadge);
+            pnlHeader.Controls.Add(pnlHeaderRight);
 
             // Hardware Banner
             Panel pnlHw = new Panel();
+            pnlHw.Size = new Size(948, 56);
             pnlHw.Dock = DockStyle.Top;
-            pnlHw.Height = 56;
             pnlHw.BackColor = BgCanvas;
             pnlHw.Paint += delegate(object s, PaintEventArgs pe)
             {
@@ -385,7 +394,7 @@ namespace BeenMiner
             _lblHardware.Location = new Point(20, 9);
             _lblHardware.AutoSize = false;
             _lblHardware.AutoEllipsis = true;
-            _lblHardware.Size = new Size(760, 20);
+            _lblHardware.Size = new Size(780, 20);
             _lblHardware.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblHardware.ForeColor = TextPrimary;
             _lblHardware.Font = new Font("Segoe UI Semibold", 9f);
@@ -395,7 +404,7 @@ namespace BeenMiner
             _lblPowerTemp.Location = new Point(20, 30);
             _lblPowerTemp.AutoSize = false;
             _lblPowerTemp.AutoEllipsis = true;
-            _lblPowerTemp.Size = new Size(760, 18);
+            _lblPowerTemp.Size = new Size(780, 18);
             _lblPowerTemp.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblPowerTemp.ForeColor = TextMuted;
             _lblPowerTemp.Font = new Font("Segoe UI", 8.5f);
@@ -403,7 +412,7 @@ namespace BeenMiner
             Button btnDiag = new Button();
             btnDiag.Text = "Re-Diagnose";
             btnDiag.Size = new Size(112, 30);
-            btnDiag.Location = new Point(840, 13);
+            btnDiag.Location = new Point(816, 13);
             btnDiag.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnDiag.FlatStyle = FlatStyle.Flat;
             btnDiag.FlatAppearance.BorderColor = BorderSubtle;
@@ -417,8 +426,8 @@ namespace BeenMiner
 
             // Summary Bar (always visible, toggles Config Section)
             Panel pnlSummaryBar = new Panel();
+            pnlSummaryBar.Size = new Size(948, 48);
             pnlSummaryBar.Dock = DockStyle.Top;
-            pnlSummaryBar.Height = 48;
             pnlSummaryBar.BackColor = BgCard;
             pnlSummaryBar.Paint += delegate(object s, PaintEventArgs pe)
             {
@@ -452,8 +461,8 @@ namespace BeenMiner
 
             // Collapsible Configuration Section
             _pnlConfigSection = new Panel();
+            _pnlConfigSection.Size = new Size(948, 354);
             _pnlConfigSection.Dock = DockStyle.Top;
-            _pnlConfigSection.Height = 354;
             _pnlConfigSection.BackColor = BgCanvas;
             _pnlConfigSection.Paint += delegate(object s, PaintEventArgs pe)
             {
@@ -631,6 +640,7 @@ namespace BeenMiner
 
             // Main Dashboard Panel (always visible)
             Panel pnlDashboard = new Panel();
+            pnlDashboard.Size = new Size(948, 290);
             pnlDashboard.Dock = DockStyle.Fill;
             pnlDashboard.BackColor = BgCanvas;
 
@@ -729,6 +739,7 @@ namespace BeenMiner
             this.Controls.Add(pnlSummaryBar);
             this.Controls.Add(pnlHw);
             this.Controls.Add(pnlHeader);
+            this.ResumeLayout(true);
             this.FormClosing += MainForm_FormClosing;
         }
 
