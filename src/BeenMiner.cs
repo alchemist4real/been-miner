@@ -146,11 +146,23 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.5";
+        private const string AppVersion = "1.0.6";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LASTINPUTINFO
+        {
+            public uint cbSize;
+            public uint dwTime;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        private enum AdaptiveTier { Eco, Reduced, Standard, Boost }
 
         private readonly string _baseDir;
         private readonly string _configsDir;
@@ -175,8 +187,10 @@ namespace BeenMiner
 
         private readonly List<Process> _activeMiners = new List<Process>();
         private bool _isMining = false;
-        private bool _isAutoReduced = false;
-        private int _idleStreak = 0;
+        private AdaptiveTier _currentTier = AdaptiveTier.Standard;
+        private int _calmStreak = 0;
+        private Dictionary<int, TimeSpan> _prevProcCpu = new Dictionary<int, TimeSpan>();
+        private DateTime _prevCpuSample = DateTime.MinValue;
         private DateTime _sessionStart = DateTime.MinValue;
         private UserSetup _setup;
         private EarnedStats _stats;
@@ -199,6 +213,7 @@ namespace BeenMiner
         private Button _btnStartStop;
         private Button _btnSave;
         private Panel _pnlConfigSection;
+        private Panel _pnlDashboard;
         private Label _lblSummaryConfig;
         private Button _btnToggleConfig;
         private bool _configExpanded = true;
@@ -240,7 +255,8 @@ namespace BeenMiner
         {
             _startInShadow = startInShadow;
             if (_startInShadow) _allowShow = false;
-            _baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            _baseDir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+            if (string.IsNullOrEmpty(_baseDir)) _baseDir = AppDomain.CurrentDomain.BaseDirectory;
             _configsDir = Path.Combine(_baseDir, "configs");
             _logsDir = Path.Combine(_baseDir, "logs");
             Directory.CreateDirectory(_configsDir);
@@ -300,17 +316,17 @@ namespace BeenMiner
             this.SuspendLayout();
             this.Text = "Been Miner";
             this.AutoScaleMode = AutoScaleMode.Font;
-            this.ClientSize = new Size(948, 820);
-            this.MinimumSize = new Size(920, 480);
+            this.ClientSize = new Size(880, 486);
+            this.MinimumSize = new Size(896, 525);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = BgCanvas;
             this.ForeColor = TextPrimary;
             this.Font = new Font("Segoe UI", 9.5f);
             try { this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            // White Minimalist Header
+            // White Minimalist Header (64px)
             Panel pnlHeader = new Panel();
-            pnlHeader.Size = new Size(948, 72);
+            pnlHeader.Size = new Size(880, 64);
             pnlHeader.Dock = DockStyle.Top;
             pnlHeader.BackColor = BgCard;
             pnlHeader.Paint += delegate(object s, PaintEventArgs pe)
@@ -320,7 +336,7 @@ namespace BeenMiner
 
             PictureBox picLogo = new PictureBox();
             picLogo.Size = new Size(38, 38);
-            picLogo.Location = new Point(20, 17);
+            picLogo.Location = new Point(20, 13);
             picLogo.SizeMode = PictureBoxSizeMode.Zoom;
             try
             {
@@ -331,38 +347,39 @@ namespace BeenMiner
 
             Label lblTitle = new Label();
             lblTitle.Text = "Been Miner";
-            lblTitle.Font = new Font("Segoe UI Semibold", 15.5f, FontStyle.Bold);
+            lblTitle.Font = new Font("Segoe UI Semibold", 15f, FontStyle.Bold);
             lblTitle.ForeColor = TextPrimary;
             lblTitle.AutoSize = true;
-            lblTitle.Location = new Point(68, 12);
+            lblTitle.Location = new Point(68, 9);
 
             Label lblSub = new Label();
             lblSub.Text = "v" + AppVersion + "  |  Minimalist Hardware-Aware Crypto Dashboard";
             lblSub.Font = new Font("Segoe UI", 8.5f);
             lblSub.ForeColor = TextMuted;
             lblSub.AutoSize = true;
-            lblSub.Location = new Point(70, 41);
+            lblSub.Location = new Point(70, 36);
 
             FlowLayoutPanel pnlHeaderRight = new FlowLayoutPanel();
             pnlHeaderRight.Dock = DockStyle.Right;
             pnlHeaderRight.AutoSize = true;
             pnlHeaderRight.WrapContents = false;
             pnlHeaderRight.FlowDirection = FlowDirection.RightToLeft;
-            pnlHeaderRight.Padding = new Padding(0, 20, 20, 0);
+            pnlHeaderRight.Padding = new Padding(0, 17, 20, 0);
             pnlHeaderRight.BackColor = Color.Transparent;
 
             _lblStatusBadge = new Label();
-            _lblStatusBadge.Text = "  IDLE  ";
-            _lblStatusBadge.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
+            _lblStatusBadge.Text = "IDLE";
+            _lblStatusBadge.Font = new Font("Segoe UI Semibold", 8.5f, FontStyle.Bold);
             _lblStatusBadge.BackColor = Color.FromArgb(241, 245, 249);
             _lblStatusBadge.ForeColor = TextMuted;
-            _lblStatusBadge.AutoSize = true;
-            _lblStatusBadge.Padding = new Padding(8, 5, 8, 5);
+            _lblStatusBadge.AutoSize = false;
+            _lblStatusBadge.Size = new Size(150, 30);
+            _lblStatusBadge.TextAlign = ContentAlignment.MiddleCenter;
             _lblStatusBadge.Margin = new Padding(10, 0, 0, 0);
 
             Button btnUpdate = new Button();
             btnUpdate.Text = "Update App";
-            btnUpdate.Size = new Size(108, 30);
+            btnUpdate.Size = new Size(112, 30);
             btnUpdate.FlatStyle = FlatStyle.Flat;
             btnUpdate.FlatAppearance.BorderColor = BorderSubtle;
             btnUpdate.BackColor = BgCanvas;
@@ -379,9 +396,9 @@ namespace BeenMiner
             pnlHeader.Controls.Add(lblSub);
             pnlHeader.Controls.Add(pnlHeaderRight);
 
-            // Hardware Banner
+            // Hardware Banner (48px)
             Panel pnlHw = new Panel();
-            pnlHw.Size = new Size(948, 56);
+            pnlHw.Size = new Size(880, 48);
             pnlHw.Dock = DockStyle.Top;
             pnlHw.BackColor = BgCanvas;
             pnlHw.Paint += delegate(object s, PaintEventArgs pe)
@@ -391,42 +408,43 @@ namespace BeenMiner
 
             _lblHardware = new Label();
             _lblHardware.Text = "Scanning hardware...";
-            _lblHardware.Location = new Point(20, 9);
+            _lblHardware.Location = new Point(20, 6);
             _lblHardware.AutoSize = false;
             _lblHardware.AutoEllipsis = true;
-            _lblHardware.Size = new Size(780, 20);
+            _lblHardware.Size = new Size(698, 18);
             _lblHardware.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblHardware.ForeColor = TextPrimary;
             _lblHardware.Font = new Font("Segoe UI Semibold", 9f);
 
             _lblPowerTemp = new Label();
             _lblPowerTemp.Text = "Power & Temp: checking...";
-            _lblPowerTemp.Location = new Point(20, 30);
+            _lblPowerTemp.Location = new Point(20, 25);
             _lblPowerTemp.AutoSize = false;
             _lblPowerTemp.AutoEllipsis = true;
-            _lblPowerTemp.Size = new Size(780, 18);
+            _lblPowerTemp.Size = new Size(698, 17);
             _lblPowerTemp.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblPowerTemp.ForeColor = TextMuted;
             _lblPowerTemp.Font = new Font("Segoe UI", 8.5f);
 
             Button btnDiag = new Button();
             btnDiag.Text = "Re-Diagnose";
-            btnDiag.Size = new Size(112, 30);
-            btnDiag.Location = new Point(816, 13);
+            btnDiag.Size = new Size(126, 30);
+            btnDiag.Location = new Point(734, 9);
             btnDiag.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnDiag.FlatStyle = FlatStyle.Flat;
             btnDiag.FlatAppearance.BorderColor = BorderSubtle;
             btnDiag.BackColor = BgCard;
             btnDiag.ForeColor = TextPrimary;
+            btnDiag.Font = new Font("Segoe UI Semibold", 8.5f);
             btnDiag.Click += delegate { DiagnoseHardware(); PopulateCoinLists(); };
 
             pnlHw.Controls.Add(_lblHardware);
             pnlHw.Controls.Add(_lblPowerTemp);
             pnlHw.Controls.Add(btnDiag);
 
-            // Summary Bar (always visible, toggles Config Section)
+            // Summary & View-Switch Bar (44px, right button flush at X=734..860)
             Panel pnlSummaryBar = new Panel();
-            pnlSummaryBar.Size = new Size(948, 48);
+            pnlSummaryBar.Size = new Size(880, 44);
             pnlSummaryBar.Dock = DockStyle.Top;
             pnlSummaryBar.BackColor = BgCard;
             pnlSummaryBar.Paint += delegate(object s, PaintEventArgs pe)
@@ -436,18 +454,18 @@ namespace BeenMiner
 
             _lblSummaryConfig = new Label();
             _lblSummaryConfig.Text = "Profile: Not configured yet — set up Mode, Cryptos & Wallet below.";
-            _lblSummaryConfig.Location = new Point(20, 14);
+            _lblSummaryConfig.Location = new Point(20, 12);
             _lblSummaryConfig.AutoSize = false;
             _lblSummaryConfig.AutoEllipsis = true;
-            _lblSummaryConfig.Size = new Size(760, 20);
+            _lblSummaryConfig.Size = new Size(698, 20);
             _lblSummaryConfig.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblSummaryConfig.ForeColor = TextPrimary;
             _lblSummaryConfig.Font = new Font("Segoe UI Semibold", 9f);
 
             _btnToggleConfig = new Button();
-            _btnToggleConfig.Text = "Hide Config ▲";
-            _btnToggleConfig.Size = new Size(126, 28);
-            _btnToggleConfig.Location = new Point(802, 10);
+            _btnToggleConfig.Text = "Dashboard";
+            _btnToggleConfig.Size = new Size(126, 30);
+            _btnToggleConfig.Location = new Point(734, 7);
             _btnToggleConfig.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnToggleConfig.FlatStyle = FlatStyle.Flat;
             _btnToggleConfig.FlatAppearance.BorderColor = BorderSubtle;
@@ -459,58 +477,55 @@ namespace BeenMiner
             pnlSummaryBar.Controls.Add(_lblSummaryConfig);
             pnlSummaryBar.Controls.Add(_btnToggleConfig);
 
-            // Collapsible Configuration Section
+            // View 1: Configuration Section (Dock = Fill, 880 x 330, symmetrical 412px + 16px + 412px = 840px)
             _pnlConfigSection = new Panel();
-            _pnlConfigSection.Size = new Size(948, 354);
-            _pnlConfigSection.Dock = DockStyle.Top;
+            _pnlConfigSection.Size = new Size(880, 330);
+            _pnlConfigSection.Dock = DockStyle.Fill;
             _pnlConfigSection.BackColor = BgCanvas;
-            _pnlConfigSection.Paint += delegate(object s, PaintEventArgs pe)
-            {
-                pe.Graphics.DrawLine(new Pen(BorderSubtle, 1), 0, _pnlConfigSection.Height - 1, _pnlConfigSection.Width, _pnlConfigSection.Height - 1);
-            };
 
-            // Card 1: Intensity & Shadow Mode
-            GroupBox grpMode = CreateMinimalCard("1. Intensity & Shadow Mode", new Point(20, 12), new Size(430, 128));
+            // Card 1: Intensity & Shadow Mode (X=20..432, Y=12..134)
+            GroupBox grpMode = CreateMinimalCard("1. Intensity & Shadow Mode", new Point(20, 12), new Size(412, 122));
             Label lblMode = new Label();
             lblMode.Text = "Intensity:";
             lblMode.ForeColor = TextPrimary;
-            lblMode.Location = new Point(14, 28);
+            lblMode.Location = new Point(14, 26);
             lblMode.AutoSize = true;
 
             _cmbMode = new ComboBox();
             _cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbMode.Location = new Point(88, 25);
-            _cmbMode.Size = new Size(326, 26);
+            _cmbMode.Location = new Point(82, 23);
+            _cmbMode.Size = new Size(316, 26);
             _cmbMode.BackColor = BgCard;
             _cmbMode.ForeColor = TextPrimary;
             _cmbMode.Items.Add("Hard - Budget Laptop / Full Throttle (100% CPU)");
-            _cmbMode.Items.Add("Auto - Auto-Reduce when laptop is under heavy use");
+            _cmbMode.Items.Add("Auto - Smart Adaptive (Auto Boost & Reduce)");
             _cmbMode.Items.Add("Low - Quiet & Cool (50% threads, low heat)");
             _cmbMode.SelectedIndex = 1;
 
             _chkShadow = new CheckBox();
-            _chkShadow.Text = "Shadow Mode (Auto-start with Windows & run in System Tray)";
+            _chkShadow.Text = "Shadow Mode (Silent auto-start in System Tray)";
             _chkShadow.ForeColor = TextPrimary;
-            _chkShadow.Location = new Point(14, 65);
-            _chkShadow.Size = new Size(400, 24);
+            _chkShadow.Location = new Point(14, 60);
+            _chkShadow.Size = new Size(384, 24);
 
             Label lblShadowNote = new Label();
-            lblShadowNote.Text = "Runs silently in System Tray via Windows Startup.";
+            lblShadowNote.Text = "Auto-runs invisibly on Windows startup via Tray.";
             lblShadowNote.ForeColor = TextMuted;
             lblShadowNote.Font = new Font("Segoe UI", 8f);
-            lblShadowNote.Location = new Point(14, 93);
-            lblShadowNote.AutoSize = true;
+            lblShadowNote.Location = new Point(14, 88);
+            lblShadowNote.AutoSize = false;
+            lblShadowNote.Size = new Size(384, 20);
 
             grpMode.Controls.Add(lblMode);
             grpMode.Controls.Add(_cmbMode);
             grpMode.Controls.Add(_chkShadow);
             grpMode.Controls.Add(lblShadowNote);
 
-            // Card 2: Compatible Cryptos
-            GroupBox grpCoins = CreateMinimalCard("2. Multiple Compatible Cryptos", new Point(20, 148), new Size(430, 192));
+            // Card 2: Compatible Cryptos (X=20..432, Y=142..316)
+            GroupBox grpCoins = CreateMinimalCard("2. Multiple Compatible Cryptos", new Point(20, 142), new Size(412, 174));
             _clbCoins = new CheckedListBox();
-            _clbCoins.Location = new Point(14, 26);
-            _clbCoins.Size = new Size(400, 152);
+            _clbCoins.Location = new Point(14, 24);
+            _clbCoins.Size = new Size(384, 138);
             _clbCoins.BackColor = BgCanvas;
             _clbCoins.ForeColor = TextPrimary;
             _clbCoins.BorderStyle = BorderStyle.FixedSingle;
@@ -518,13 +533,13 @@ namespace BeenMiner
             _clbCoins.ItemCheck += ClbCoins_ItemCheck;
             grpCoins.Controls.Add(_clbCoins);
 
-            // Card 3: Wallet & Pool Configuration
-            GroupBox grpWallet = CreateMinimalCard("3. Wallet & Pool Configuration", new Point(466, 12), new Size(462, 328));
+            // Card 3: Wallet & Pool Configuration (X=448..860, Y=12..316)
+            GroupBox grpWallet = CreateMinimalCard("3. Wallet & Pool Configuration", new Point(448, 12), new Size(412, 304));
             grpWallet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lstConfigCoins = new ListBox();
-            _lstConfigCoins.Location = new Point(14, 26);
-            _lstConfigCoins.Size = new Size(115, 286);
+            _lstConfigCoins.Location = new Point(14, 24);
+            _lstConfigCoins.Size = new Size(96, 266);
             _lstConfigCoins.BackColor = BgCanvas;
             _lstConfigCoins.ForeColor = TextPrimary;
             _lstConfigCoins.BorderStyle = BorderStyle.FixedSingle;
@@ -533,12 +548,12 @@ namespace BeenMiner
             Label lblW = new Label();
             lblW.Text = "Wallet Address:";
             lblW.ForeColor = TextPrimary;
-            lblW.Location = new Point(140, 26);
+            lblW.Location = new Point(122, 22);
             lblW.AutoSize = true;
 
             _txtWallet = new TextBox();
-            _txtWallet.Location = new Point(140, 46);
-            _txtWallet.Size = new Size(306, 24);
+            _txtWallet.Location = new Point(122, 42);
+            _txtWallet.Size = new Size(276, 24);
             _txtWallet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _txtWallet.BackColor = BgCanvas;
             _txtWallet.ForeColor = TextPrimary;
@@ -548,21 +563,21 @@ namespace BeenMiner
             _lblWalletValid = new Label();
             _lblWalletValid.Text = "";
             _lblWalletValid.Font = new Font("Segoe UI", 7.5f);
-            _lblWalletValid.Location = new Point(140, 72);
+            _lblWalletValid.Location = new Point(122, 67);
             _lblWalletValid.AutoSize = false;
             _lblWalletValid.AutoEllipsis = true;
-            _lblWalletValid.Size = new Size(306, 16);
+            _lblWalletValid.Size = new Size(276, 16);
             _lblWalletValid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             Label lblP = new Label();
             lblP.Text = "Pool URL:";
             lblP.ForeColor = TextPrimary;
-            lblP.Location = new Point(140, 94);
+            lblP.Location = new Point(122, 88);
             lblP.AutoSize = true;
 
             _txtPool = new TextBox();
-            _txtPool.Location = new Point(140, 114);
-            _txtPool.Size = new Size(306, 24);
+            _txtPool.Location = new Point(122, 108);
+            _txtPool.Size = new Size(276, 24);
             _txtPool.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _txtPool.BackColor = BgCanvas;
             _txtPool.ForeColor = TextPrimary;
@@ -572,21 +587,22 @@ namespace BeenMiner
             Label lblWk = new Label();
             lblWk.Text = "Worker Name:";
             lblWk.ForeColor = TextPrimary;
-            lblWk.Location = new Point(140, 148);
+            lblWk.Location = new Point(122, 140);
             lblWk.AutoSize = true;
 
             _txtWorker = new TextBox();
-            _txtWorker.Location = new Point(140, 168);
-            _txtWorker.Size = new Size(182, 24);
+            _txtWorker.Location = new Point(122, 160);
+            _txtWorker.Size = new Size(144, 24);
             _txtWorker.BackColor = BgCanvas;
             _txtWorker.ForeColor = TextPrimary;
             _txtWorker.BorderStyle = BorderStyle.FixedSingle;
             _txtWorker.Text = Environment.MachineName;
 
             _btnSave = new Button();
-            _btnSave.Text = "Save & Collapse";
-            _btnSave.Location = new Point(330, 166);
-            _btnSave.Size = new Size(116, 30);
+            _btnSave.Text = "Save & Apply";
+            _btnSave.Location = new Point(274, 158);
+            _btnSave.Size = new Size(124, 28);
+            _btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _btnSave.FlatStyle = FlatStyle.Flat;
             _btnSave.FlatAppearance.BorderSize = 0;
             _btnSave.BackColor = AccentSky;
@@ -598,13 +614,13 @@ namespace BeenMiner
             lblEncNote.Text = "Encrypted Backup (100% Local AES-256):";
             lblEncNote.ForeColor = TextMuted;
             lblEncNote.Font = new Font("Segoe UI", 8f);
-            lblEncNote.Location = new Point(140, 214);
+            lblEncNote.Location = new Point(122, 204);
             lblEncNote.AutoSize = true;
 
             Button btnImportEnc = new Button();
             btnImportEnc.Text = "Import Encrypted";
-            btnImportEnc.Location = new Point(140, 236);
-            btnImportEnc.Size = new Size(148, 34);
+            btnImportEnc.Location = new Point(122, 226);
+            btnImportEnc.Size = new Size(134, 32);
             btnImportEnc.FlatStyle = FlatStyle.Flat;
             btnImportEnc.FlatAppearance.BorderColor = BorderSubtle;
             btnImportEnc.BackColor = BgCanvas;
@@ -613,13 +629,22 @@ namespace BeenMiner
 
             Button btnExportEnc = new Button();
             btnExportEnc.Text = "Export Encrypted";
-            btnExportEnc.Location = new Point(298, 236);
-            btnExportEnc.Size = new Size(148, 34);
+            btnExportEnc.Location = new Point(264, 226);
+            btnExportEnc.Size = new Size(134, 32);
             btnExportEnc.FlatStyle = FlatStyle.Flat;
             btnExportEnc.FlatAppearance.BorderColor = BorderSubtle;
             btnExportEnc.BackColor = BgCanvas;
             btnExportEnc.ForeColor = TextPrimary;
             btnExportEnc.Click += delegate { ShowExportEncryptedDialog(); };
+
+            Label lblLocalOnly = new Label();
+            lblLocalOnly.Text = "100% local-only. Never uploaded to any server.";
+            lblLocalOnly.ForeColor = TextMuted;
+            lblLocalOnly.Font = new Font("Segoe UI", 8f);
+            lblLocalOnly.Location = new Point(122, 268);
+            lblLocalOnly.AutoSize = false;
+            lblLocalOnly.AutoEllipsis = true;
+            lblLocalOnly.Size = new Size(276, 18);
 
             grpWallet.Controls.Add(_lstConfigCoins);
             grpWallet.Controls.Add(lblW);
@@ -633,60 +658,62 @@ namespace BeenMiner
             grpWallet.Controls.Add(lblEncNote);
             grpWallet.Controls.Add(btnImportEnc);
             grpWallet.Controls.Add(btnExportEnc);
+            grpWallet.Controls.Add(lblLocalOnly);
 
             _pnlConfigSection.Controls.Add(grpMode);
             _pnlConfigSection.Controls.Add(grpCoins);
             _pnlConfigSection.Controls.Add(grpWallet);
 
-            // Main Dashboard Panel (always visible)
-            Panel pnlDashboard = new Panel();
-            pnlDashboard.Size = new Size(948, 290);
-            pnlDashboard.Dock = DockStyle.Fill;
-            pnlDashboard.BackColor = BgCanvas;
+            // View 2: Main Dashboard Panel (Dock = Fill, 880 x 330)
+            _pnlDashboard = new Panel();
+            _pnlDashboard.Size = new Size(880, 330);
+            _pnlDashboard.Dock = DockStyle.Fill;
+            _pnlDashboard.BackColor = BgCanvas;
+            _pnlDashboard.Visible = false;
 
-            // Card 4: Crypto Earned Dashboard
-            GroupBox grpEarned = CreateMinimalCard("Crypto Earned & Live Multi-Currency", new Point(20, 12), new Size(908, 122));
+            // Card 4: Crypto Earned Dashboard (X=20..860, Y=12..130)
+            GroupBox grpEarned = CreateMinimalCard("Crypto Earned & Live Multi-Currency", new Point(20, 12), new Size(840, 118));
             grpEarned.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblEarnedTotal = new Label();
             _lblEarnedTotal.Text = "Total Asset: Rp 0 IDR ($0.00000)";
             _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 12.5f, FontStyle.Bold);
             _lblEarnedTotal.ForeColor = AccentGreen;
-            _lblEarnedTotal.Location = new Point(14, 24);
+            _lblEarnedTotal.Location = new Point(14, 22);
             _lblEarnedTotal.AutoSize = false;
             _lblEarnedTotal.AutoEllipsis = true;
-            _lblEarnedTotal.Size = new Size(760, 26);
+            _lblEarnedTotal.Size = new Size(684, 26);
             _lblEarnedTotal.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             Button btnRefreshRates = new Button();
             btnRefreshRates.Text = "Refresh Rates";
-            btnRefreshRates.Size = new Size(106, 26);
-            btnRefreshRates.Location = new Point(786, 23);
+            btnRefreshRates.Size = new Size(118, 28);
+            btnRefreshRates.Location = new Point(708, 21);
             btnRefreshRates.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRefreshRates.FlatStyle = FlatStyle.Flat;
             btnRefreshRates.FlatAppearance.BorderColor = BorderSubtle;
             btnRefreshRates.BackColor = BgCanvas;
             btnRefreshRates.ForeColor = TextPrimary;
-            btnRefreshRates.Font = new Font("Segoe UI", 8.5f);
+            btnRefreshRates.Font = new Font("Segoe UI Semibold", 8.5f);
             btnRefreshRates.Click += delegate { FetchLiveRatesAsync(); };
 
             _lblSessionInfo = new Label();
             _lblSessionInfo.Text = "Session: 0.0 min | Total: 0.0 min";
             _lblSessionInfo.ForeColor = TextPrimary;
             _lblSessionInfo.Font = new Font("Segoe UI", 9f);
-            _lblSessionInfo.Location = new Point(14, 54);
+            _lblSessionInfo.Location = new Point(14, 52);
             _lblSessionInfo.AutoSize = false;
             _lblSessionInfo.AutoEllipsis = true;
-            _lblSessionInfo.Size = new Size(880, 20);
+            _lblSessionInfo.Size = new Size(812, 20);
             _lblSessionInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblLiveRates = new Label();
             _lblLiveRates.Text = "Live Rates: fetching...";
             _lblLiveRates.ForeColor = TextMuted;
             _lblLiveRates.Font = new Font("Segoe UI", 8.5f);
-            _lblLiveRates.Location = new Point(14, 78);
+            _lblLiveRates.Location = new Point(14, 74);
             _lblLiveRates.AutoSize = false;
-            _lblLiveRates.Size = new Size(880, 38);
+            _lblLiveRates.Size = new Size(812, 36);
             _lblLiveRates.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             grpEarned.Controls.Add(_lblEarnedTotal);
@@ -694,12 +721,12 @@ namespace BeenMiner
             grpEarned.Controls.Add(_lblSessionInfo);
             grpEarned.Controls.Add(_lblLiveRates);
 
-            // Action Buttons + Log
+            // Action Buttons + Log (X=20..860)
             _btnStartStop = new Button();
             _btnStartStop.Text = "START MINING";
             _btnStartStop.Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold);
-            _btnStartStop.Location = new Point(20, 146);
-            _btnStartStop.Size = new Size(220, 40);
+            _btnStartStop.Location = new Point(20, 140);
+            _btnStartStop.Size = new Size(210, 38);
             _btnStartStop.FlatStyle = FlatStyle.Flat;
             _btnStartStop.FlatAppearance.BorderSize = 0;
             _btnStartStop.BackColor = TextPrimary;
@@ -708,33 +735,45 @@ namespace BeenMiner
 
             Button btnHideTray = new Button();
             btnHideTray.Text = "Hide to Tray (Shadow)";
-            btnHideTray.Location = new Point(252, 146);
-            btnHideTray.Size = new Size(210, 40);
+            btnHideTray.Location = new Point(242, 140);
+            btnHideTray.Size = new Size(190, 38);
             btnHideTray.FlatStyle = FlatStyle.Flat;
             btnHideTray.FlatAppearance.BorderColor = BorderSubtle;
             btnHideTray.BackColor = BgCard;
             btnHideTray.ForeColor = TextPrimary;
             btnHideTray.Click += delegate { MinimizeToTray(); };
 
+            Button btnClearLog = new Button();
+            btnClearLog.Text = "Clear Log";
+            btnClearLog.Location = new Point(734, 140);
+            btnClearLog.Size = new Size(126, 38);
+            btnClearLog.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClearLog.FlatStyle = FlatStyle.Flat;
+            btnClearLog.FlatAppearance.BorderColor = BorderSubtle;
+            btnClearLog.BackColor = BgCard;
+            btnClearLog.ForeColor = TextMuted;
+            btnClearLog.Click += delegate { _txtLog.Clear(); };
+
             _txtLog = new TextBox();
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
             _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.Location = new Point(20, 198);
-            _txtLog.Size = new Size(908, 86);
+            _txtLog.Location = new Point(20, 188);
+            _txtLog.Size = new Size(840, 128);
             _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _txtLog.BackColor = BgCard;
             _txtLog.ForeColor = TextMuted;
             _txtLog.BorderStyle = BorderStyle.FixedSingle;
             _txtLog.Font = new Font("Consolas", 8.5f);
 
-            pnlDashboard.Controls.Add(grpEarned);
-            pnlDashboard.Controls.Add(_btnStartStop);
-            pnlDashboard.Controls.Add(btnHideTray);
-            pnlDashboard.Controls.Add(_txtLog);
+            _pnlDashboard.Controls.Add(grpEarned);
+            _pnlDashboard.Controls.Add(_btnStartStop);
+            _pnlDashboard.Controls.Add(btnHideTray);
+            _pnlDashboard.Controls.Add(btnClearLog);
+            _pnlDashboard.Controls.Add(_txtLog);
 
             // Add docked controls (bottom-to-top z-order for DockStyle.Top!)
-            this.Controls.Add(pnlDashboard);
+            this.Controls.Add(_pnlDashboard);
             this.Controls.Add(_pnlConfigSection);
             this.Controls.Add(pnlSummaryBar);
             this.Controls.Add(pnlHw);
@@ -747,11 +786,8 @@ namespace BeenMiner
         {
             _configExpanded = expanded;
             if (_pnlConfigSection != null) _pnlConfigSection.Visible = expanded;
-            if (_btnToggleConfig != null) _btnToggleConfig.Text = expanded ? "Hide Config ▲" : "Edit Config ▼";
-            if (!_startInShadow && this.WindowState == FormWindowState.Normal)
-            {
-                this.ClientSize = new Size(this.ClientSize.Width, expanded ? 820 : 475);
-            }
+            if (_pnlDashboard != null) _pnlDashboard.Visible = !expanded;
+            if (_btnToggleConfig != null) _btnToggleConfig.Text = expanded ? "Dashboard ▶" : "Edit Config ▾";
         }
 
         private void UpdateSummaryBar()
@@ -1503,16 +1539,203 @@ namespace BeenMiner
             }
             _activeMiners.Clear();
             _isMining = false;
-            _isAutoReduced = false;
+            _currentTier = AdaptiveTier.Standard;
+            _calmStreak = 0;
             SetCpuCap(100);
             SaveStats();
 
             _btnStartStop.Text = "START MINING";
             _btnStartStop.BackColor = TextPrimary;
-            _lblStatusBadge.Text = "  IDLE  ";
+            _lblStatusBadge.Text = "IDLE";
             _lblStatusBadge.BackColor = Color.FromArgb(241, 245, 249);
             _lblStatusBadge.ForeColor = TextMuted;
             Log("Mining stopped. CPU cap restored to 100%.");
+        }
+
+        private double GetUserIdleSeconds()
+        {
+            LASTINPUTINFO lii = new LASTINPUTINFO();
+            lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+            if (!GetLastInputInfo(ref lii)) return 0;
+            uint elapsedTicks = unchecked((uint)Environment.TickCount - lii.dwTime);
+            return elapsedTicks / 1000.0;
+        }
+
+        private double GetNonMinerCpuPercent()
+        {
+            DateTime now = DateTime.UtcNow;
+            HashSet<int> minerPids = new HashSet<int>();
+            foreach (Process m in _activeMiners) { try { minerPids.Add(m.Id); } catch { } }
+
+            Dictionary<int, TimeSpan> current = new Dictionary<int, TimeSpan>();
+            double deltaMs = 0;
+
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == 0 || minerPids.Contains(p.Id)) continue;
+                    string pname = p.ProcessName;
+                    if (pname == "Idle" || pname == "System") continue;
+                    TimeSpan cpu = p.TotalProcessorTime;
+                    current[p.Id] = cpu;
+                    TimeSpan prev;
+                    if (_prevProcCpu.TryGetValue(p.Id, out prev))
+                    {
+                        double diff = (cpu - prev).TotalMilliseconds;
+                        if (diff > 0) deltaMs += diff;
+                    }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+
+            double pct = 0;
+            if (_prevCpuSample != DateTime.MinValue)
+            {
+                double wallMs = (now - _prevCpuSample).TotalMilliseconds * Environment.ProcessorCount;
+                if (wallMs > 0) pct = Math.Min(100.0, (deltaMs / wallMs) * 100.0);
+            }
+            _prevProcCpu = current;
+            _prevCpuSample = now;
+            return pct;
+        }
+
+        private bool IsAcPluggedIn()
+        {
+            try
+            {
+                foreach (ManagementObject b in new ManagementObjectSearcher("SELECT BatteryStatus FROM Win32_Battery").Get())
+                {
+                    return Convert.ToInt32(b["BatteryStatus"]) == 2;
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        private void QueryGpuTelemetry(out int tempC, out int utilPct)
+        {
+            tempC = 0;
+            utilPct = 0;
+            try
+            {
+                Process p = new Process();
+                p.StartInfo.FileName = "nvidia-smi";
+                p.StartInfo.Arguments = "--query-gpu=temperature.gpu,utilization.gpu --format=csv,noheader,nounits";
+                p.StartInfo.UseShellExecute = false;
+                p.StartInfo.RedirectStandardOutput = true;
+                p.StartInfo.CreateNoWindow = true;
+                p.Start();
+                string outStr = p.StandardOutput.ReadToEnd().Trim();
+                p.WaitForExit(1500);
+                if (!string.IsNullOrEmpty(outStr))
+                {
+                    string[] parts = outStr.Split(',');
+                    if (parts.Length >= 2)
+                    {
+                        int.TryParse(parts[0].Trim(), out tempC);
+                        int.TryParse(parts[1].Trim(), out utilPct);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void EvaluateSmartAdaptiveScaling()
+        {
+            double userCpu = GetNonMinerCpuPercent();
+            double idleSec = GetUserIdleSeconds();
+            bool acOnline = IsAcPluggedIn();
+            int gpuTemp, gpuUtil;
+            QueryGpuTelemetry(out gpuTemp, out gpuUtil);
+
+            bool miningGpu = false;
+            if (_setup != null && _setup.coins != null)
+            {
+                foreach (CoinConfigEntry c in _setup.coins)
+                {
+                    if (c.target == "GPU") { miningGpu = true; break; }
+                }
+            }
+            bool foreignGpuBusy = (!miningGpu && gpuUtil >= 55);
+
+            AdaptiveTier targetTier;
+            string reason;
+
+            if (!acOnline || gpuTemp >= 82)
+            {
+                targetTier = AdaptiveTier.Eco;
+                reason = !acOnline ? "On Battery" : ("GPU Temp " + gpuTemp + "C");
+            }
+            else if (userCpu >= 30.0 || foreignGpuBusy || gpuTemp >= 77)
+            {
+                targetTier = AdaptiveTier.Reduced;
+                reason = foreignGpuBusy ? ("GPU Busy " + gpuUtil + "%") : (gpuTemp >= 77 ? ("Temp " + gpuTemp + "C") : string.Format("UserCPU {0:F0}%", userCpu));
+            }
+            else if (idleSec >= 90.0 && userCpu < 12.0 && gpuTemp < 73)
+            {
+                targetTier = AdaptiveTier.Boost;
+                reason = string.Format("Idle {0:F0}s, UserCPU {1:F0}%", idleSec, userCpu);
+            }
+            else
+            {
+                targetTier = AdaptiveTier.Standard;
+                reason = string.Format("UserCPU {0:F0}%, Temp {1}C", userCpu, gpuTemp);
+            }
+
+            // Immediate scale-down for zero lag; hysteresis (2 ticks) before scaling up
+            if (targetTier < _currentTier)
+            {
+                _calmStreak = 0;
+                ApplyAdaptiveTier(targetTier, reason);
+            }
+            else if (targetTier > _currentTier)
+            {
+                _calmStreak++;
+                if (_calmStreak >= 2)
+                {
+                    _calmStreak = 0;
+                    ApplyAdaptiveTier(targetTier, reason);
+                }
+            }
+            else
+            {
+                _calmStreak = 0;
+            }
+        }
+
+        private void ApplyAdaptiveTier(AdaptiveTier tier, string reason)
+        {
+            _currentTier = tier;
+            int cap = 95;
+            ProcessPriorityClass prio = ProcessPriorityClass.BelowNormal;
+            string badge = "AUTO: STD 95%";
+            Color bg = Color.FromArgb(209, 250, 229);
+            Color fg = Color.FromArgb(6, 95, 70);
+
+            if (tier == AdaptiveTier.Eco)
+            {
+                cap = 50; prio = ProcessPriorityClass.Idle; badge = "AUTO: ECO 50%";
+                bg = Color.FromArgb(254, 226, 226); fg = Color.FromArgb(153, 27, 27);
+            }
+            else if (tier == AdaptiveTier.Reduced)
+            {
+                cap = 65; prio = ProcessPriorityClass.Idle; badge = "AUTO: REDUCED";
+                bg = Color.FromArgb(254, 243, 199); fg = Color.FromArgb(146, 64, 14);
+            }
+            else if (tier == AdaptiveTier.Boost)
+            {
+                cap = 100; prio = ProcessPriorityClass.BelowNormal; badge = "AUTO: BOOST 100%";
+                bg = Color.FromArgb(167, 243, 208); fg = Color.FromArgb(4, 120, 87);
+            }
+
+            SetCpuCap(cap);
+            foreach (Process p in _activeMiners) { try { if (!p.HasExited) p.PriorityClass = prio; } catch { } }
+            _lblStatusBadge.Text = badge;
+            _lblStatusBadge.BackColor = bg;
+            _lblStatusBadge.ForeColor = fg;
+            Log(string.Format("[SmartDetector] -> {0} ({1})", badge, reason));
         }
 
         private void MonitorTimer_Tick(object sender, EventArgs e)
@@ -1542,43 +1765,7 @@ namespace BeenMiner
 
             if (_setup != null && _setup.autoReduce)
             {
-                double cpuLoad = 0;
-                try
-                {
-                    foreach (ManagementObject obj in new ManagementObjectSearcher("SELECT LoadPercentage FROM Win32_Processor").Get())
-                    {
-                        cpuLoad = Convert.ToDouble(obj["LoadPercentage"]);
-                        break;
-                    }
-                }
-                catch { }
-
-                if (cpuLoad >= 92 && !_isAutoReduced)
-                {
-                    SetCpuCap(65);
-                    foreach (Process p in _activeMiners) { try { if (!p.HasExited) p.PriorityClass = ProcessPriorityClass.Idle; } catch { } }
-                    _isAutoReduced = true;
-                    _idleStreak = 0;
-                    _lblStatusBadge.Text = "  AUTO-REDUCED  ";
-                    _lblStatusBadge.BackColor = Color.FromArgb(254, 243, 199);
-                    _lblStatusBadge.ForeColor = Color.FromArgb(146, 64, 14);
-                    Log("Auto-Reduce triggered (CPU load high -> capped at 65%).");
-                }
-                else if (cpuLoad < 80 && _isAutoReduced)
-                {
-                    _idleStreak++;
-                    if (_idleStreak >= 3)
-                    {
-                        SetCpuCap(_setup.cpuMaxPct);
-                        foreach (Process p in _activeMiners) { try { if (!p.HasExited) p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { } }
-                        _isAutoReduced = false;
-                        _idleStreak = 0;
-                        _lblStatusBadge.Text = "  MINING (AUTO)  ";
-                        _lblStatusBadge.BackColor = Color.FromArgb(209, 250, 229);
-                        _lblStatusBadge.ForeColor = Color.FromArgb(6, 95, 70);
-                        Log("Auto-Reduce restored (" + _setup.cpuMaxPct + "%).");
-                    }
-                }
+                EvaluateSmartAdaptiveScaling();
             }
         }
 
