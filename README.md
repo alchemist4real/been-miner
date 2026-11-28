@@ -4,11 +4,51 @@
   <img src="assets/been-miner-logo.png" alt="Been Miner Logo" width="72" />
 </p>
 
-**Been Miner** is a lightweight, white minimalistic, hardware-aware Windows desktop crypto mining dashboard & CLI toolkit. It requires **zero external runtimes** (no Python, no Node.js) and runs on any fresh Windows 10/11 laptop.
+**Been Miner** is a clean, lightweight Windows application that turns any Windows 10/11 laptop or PC into an organized crypto-mining workstation—with **zero extra installs** (no Python, no Node.js, no complicated setup).
 
 ---
 
-## One-Liner Terminal Install (Windows 10 / 11)
+## 1. What Is a Crypto Miner? (Simple Explanation)
+
+Think of cryptocurrency networks (like Bitcoin or Monero) as giant digital ledgers with no central bank. Instead of a bank checking transactions, thousands of computers around the world verify transactions and secure the network by solving mathematical puzzles.
+
+- **A "Miner"** is the program on your computer that does this verification work.
+- **A "Mining Pool"** is a group of miners combining their computer power so everyone earns small, steady rewards instead of waiting years to solve a block alone.
+- **A "Wallet Address"** is your digital account number where your earned coins are sent.
+
+> **Honest Note for Laptop Users:** Standard laptops are built for portability, not 24/7 heavy mining. Been Miner includes **Auto-Reduce** and **Low** modes to protect your laptop from overheating, plus **Hard** mode if you are using a spare/budget laptop.
+
+---
+
+## 2. Supported Coins & Who Runs Them
+
+Been Miner automatically scans your laptop's CPU and GPU VRAM, then **only shows coins your laptop can actually run**:
+
+| Coin | What It Is & Who Created / Maintains It | Hardware Used | Underlying Miner |
+| :--- | :--- | :--- | :--- |
+| **Monero (`XMR`)** | A privacy-focused digital cash launched in 2014, maintained by the **Monero Project** (open-source community). Designed to be CPU-friendly so regular computers can participate. | **CPU** (All laptops) | `XMRig` |
+| **VerusCoin (`VRSC`)** | A community-driven blockchain launched in 2018 by the **Verus Project** (open-source, zero-ICO). Uses VerusHash, which runs well even on older/low-end CPUs. | **CPU** (All laptops) | `Hellminer` |
+| **Raptoreum (`RTM`)** | A smart-contract & asset blockchain launched in 2021 by the **Raptoreum Team**. Uses GhostRider, which favors CPU cache. | **CPU** (2+ threads) | `cpuminer-gr` |
+| **Bitcoin via NiceHash (`BTC_NICEHASH`)** | **NiceHash** (founded in 2014, Slovenia) is a computing-power marketplace. Your laptop mines CPU-friendly algorithms (like Monero's RandomX), and NiceHash pays you in **Bitcoin (`BTC`)**. | **CPU** (All laptops) | `XMRig` |
+| **Ergo (`ERG`)** | A smart-contract platform launched in 2019 by the **Ergo Platform** (co-founded by former smartcontract.com / Chainlink researchers). Uses Autolykos2, which works on **3 GB+ VRAM GPUs**. | **GPU** (3 GB+ VRAM) | `lolMiner` |
+| **Ravencoin (`RVN`)** | A digital asset transfer blockchain launched in 2018, supported by the **Ravencoin Foundation** & open-source community. Uses KawPow (requires **>4.5 GB VRAM**). | **GPU** (4.5 GB+ VRAM) | `Rigel` |
+
+---
+
+## 3. Intensity Modes & Shadow Mode Explained
+
+1. **Hard Mode ("Full Throttle")**
+   - Uses **100% CPU threads** and **100% CPU power** (`Normal` priority). Best only for dedicated or spare laptops with good cooling.
+2. **Auto Mode ("Auto-Reduce") — Recommended**
+   - Starts at **85% threads / 95% CPU**. If you start gaming, editing, or using heavy apps (CPU ≥ 92%), Been Miner **automatically throttles down to 65% CPU & `Idle` priority** so your laptop never lags, then restores when you are idle.
+3. **Low Mode ("Quiet & Cool")**
+   - Uses **50% threads / 85% CPU**. Keeps fans quiet and temperatures low.
+4. **Shadow Mode (Background Startup)**
+   - Registers Been Miner in Windows Startup (`HKCU\...\Run` with `--shadow`) and runs silently in the **System Tray** (near your clock) with **zero window popups** when you turn on your laptop. Double-click the tray icon anytime to open the dashboard.
+
+---
+
+## 4. One-Liner Terminal Install (Windows 10 / 11)
 
 Open **PowerShell** on any fresh Windows laptop and run:
 
@@ -16,53 +56,24 @@ Open **PowerShell** on any fresh Windows laptop and run:
 irm https://raw.githubusercontent.com/alchemist4real/been-miner/main/install.ps1 | iex
 ```
 
-Or download `BeenMiner-Setup.exe` directly from the [Latest Release](https://github.com/alchemist4real/been-miner/releases/latest).
+Or download `BeenMiner-Setup.exe` directly from the [Latest Release](https://github.com/alchemist4real/been-miner/releases/latest) and double-click it.
 
 ---
 
-## Key Features
+## 5. Quick Start (For Beginners)
 
-- **White Minimalistic HD UI:** High-DPI aware (`SetProcessDPIAware`) WinForms dashboard with custom multi-resolution `.ico` branding.
-- **Universal Laptop Diagnostics:** Automatically detects CPU cores/threads, RAM, GPU model, VRAM, battery/AC status, and GPU temperature, then filters to **only compatible cryptocurrencies**.
-- **3 Intensity Modes:**
-  - **Hard:** Full throttle (`100%` threads, `100%` AC CPU cap, `Normal` priority).
-  - **Auto (Auto-Reduce):** Starts at `85%` threads / `95%` CPU cap and automatically throttles down to `65%` / `Idle` priority when the laptop is under heavy user load, then restores when idle.
-  - **Low:** Quiet & cool (`50%` threads, `85%` CPU cap, `BelowNormal` priority).
-- **Shadow Mode:** Transparent background System Tray mode + optional Windows Startup (`HKCU\...\Run` with `--shadow`) that launches silently with zero window flash.
-- **Multi-Coin & Wallet Configuration:** Select multiple compatible coins at once (`XMR`, `VRSC`, `RTM`, `BTC_NICEHASH`, `ERG`, `RVN`) and configure wallet addresses, worker name, and pool URLs.
-- **Crypto Earned Dashboard:** Tracks active session duration, cumulative runtime, and estimated earnings.
+1. **Install & Open** **Been Miner** from your Desktop or Start Menu.
+2. **Step 1:** Choose your **Intensity Mode** (`Hard`, `Auto`, or `Low`) and optionally check **Shadow Mode**.
+3. **Step 2:** Check one or more **Compatible Cryptos** (incompatible ones are hidden automatically).
+4. **Step 3:** Paste your **Wallet Address** for each selected coin and click **Save Config**.
+5. **Download the miner binary** (e.g., `xmrig.exe`) into `miners\xmrig\xmrig.exe` inside your install folder, then click **START MINING**.
 
 ---
 
-## Repository Structure
-
-```text
-been-miner/
-├── assets/
-│   ├── been-miner.ico           # Multi-resolution HD icon (16-256px)
-│   └── been-miner-logo.png      # 256x256 HD logo
-├── scripts/
-│   ├── Build-BeenMiner.ps1      # Compiles BeenMiner.exe & BeenMiner-Setup.exe
-│   ├── Generate-BrandingIcon.ps1# Generates HD icon & logo
-│   ├── Diagnose-Laptop.ps1      # CLI hardware & compatibility diagnostics
-│   ├── Setup-MiningMode.ps1     # CLI setup wizard
-│   ├── Enter-MiningMode.ps1     # CLI start script
-│   ├── Exit-MiningMode.ps1      # CLI stop & restore script
-│   ├── Status-MiningMode.ps1    # CLI status check
-│   └── Watch-AutoReduce.ps1     # CLI Auto-Reduce background watchdog
-├── src/
-│   ├── BeenMiner.cs             # Standalone GUI application source (C#)
-│   └── BeenMinerInstaller.cs    # Standalone Windows installer source (C#)
-├── install.ps1                  # One-liner terminal installer
-└── README.md
-```
-
----
-
-## Build From Source (Windows)
+## 6. Build From Source (Developers)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\Build-BeenMiner.ps1
 ```
 
-This generates `assets/been-miner.ico`, compiles `BeenMiner.exe`, and packages `BeenMiner-Setup.exe` using the built-in Windows `.NET Framework 4.x` C# compiler (`csc.exe`).
+Compiles `BeenMiner.exe` and `BeenMiner-Setup.exe` using the built-in Windows `.NET Framework 4.x` C# compiler (`csc.exe`).
