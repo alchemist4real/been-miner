@@ -1,0 +1,1072 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Management;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace BeenMiner
+{
+    public class CoinSpec
+    {
+        public string Code;
+        public string Name;
+        public string Target;
+        public int MinThreads;
+        public double MinVramGB;
+        public string MinerName;
+        public string ExeRelPath;
+        public string DefaultPool;
+        public bool Tls;
+        public double EstDailyUsdPerUnit;
+    }
+
+    public class CoinConfigEntry
+    {
+        public string coin { get; set; }
+        public string coinName { get; set; }
+        public string target { get; set; }
+        public string minerName { get; set; }
+        public string exeRelPath { get; set; }
+        public string wallet { get; set; }
+        public string worker { get; set; }
+        public string pool { get; set; }
+        public bool tls { get; set; }
+    }
+
+    public class UserSetup
+    {
+        public string mode { get; set; }
+        public int threadsHint { get; set; }
+        public int cpuMaxPct { get; set; }
+        public string priority { get; set; }
+        public bool autoReduce { get; set; }
+        public bool shadowMode { get; set; }
+        public string worker { get; set; }
+        public List<CoinConfigEntry> coins { get; set; }
+        public string updatedAt { get; set; }
+    }
+
+    public class EarnedStats
+    {
+        public double totalMinutes { get; set; }
+        public double totalEstUsd { get; set; }
+        public Dictionary<string, double> coinEstAmount { get; set; }
+        public string lastUpdated { get; set; }
+    }
+
+    public class MainForm : Form
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        private readonly string _baseDir;
+        private readonly string _configsDir;
+        private readonly string _logsDir;
+        private readonly string _setupPath;
+        private readonly string _statsPath;
+        private readonly bool _startInShadow;
+
+        private NotifyIcon _trayIcon;
+        private ContextMenuStrip _trayMenu;
+        private Timer _monitorTimer;
+
+        private string _model = "Scanning...";
+        private string _cpuName = "";
+        private int _cores = 1;
+        private int _threads = 1;
+        private double _ramGB = 0;
+        private string _gpuName = "None";
+        private double _vramGB = 0;
+        private string _gpuTemp = "N/A";
+        private List<CoinSpec> _compatibleCoins = new List<CoinSpec>();
+
+        private readonly List<Process> _activeMiners = new List<Process>();
+        private bool _isMining = false;
+        private bool _isAutoReduced = false;
+        private int _idleStreak = 0;
+        private DateTime _sessionStart = DateTime.MinValue;
+        private UserSetup _setup;
+        private EarnedStats _stats;
+
+        private Label _lblStatusBadge;
+        private Label _lblHardware;
+        private Label _lblPowerTemp;
+        private ComboBox _cmbMode;
+        private CheckBox _chkShadow;
+        private CheckedListBox _clbCoins;
+        private ListBox _lstConfigCoins;
+        private TextBox _txtWallet;
+        private TextBox _txtPool;
+        private TextBox _txtWorker;
+        private Label _lblEarnedTotal;
+        private Label _lblSessionInfo;
+        private TextBox _txtLog;
+        private Button _btnStartStop;
+        private Button _btnSave;
+
+        private readonly Dictionary<string, string> _draftWallets = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> _draftPools = new Dictionary<string, string>();
+        private bool _allowShow = true;
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!_allowShow)
+            {
+                if (!this.IsHandleCreated) CreateHandle();
+                value = false;
+            }
+            base.SetVisibleCore(value);
+        }
+
+        // White Minimalistic HD Palette
+        private static readonly Color BgCanvas = Color.FromArgb(248, 250, 252);   // #F8FAFC
+        private static readonly Color BgCard   = Color.FromArgb(255, 255, 255);   // #FFFFFF
+        private static readonly Color BorderSubtle = Color.FromArgb(226, 232, 240); // #E2E8F0
+        private static readonly Color TextPrimary  = Color.FromArgb(15, 23, 42);    // #0F172A
+        private static readonly Color TextMuted    = Color.FromArgb(100, 116, 139); // #64748B
+        private static readonly Color AccentSky    = Color.FromArgb(2, 132, 199);   // #0284C7
+        private static readonly Color AccentGreen  = Color.FromArgb(16, 185, 129);  // #10B981
+
+        public MainForm(bool startInShadow)
+        {
+            _startInShadow = startInShadow;
+            if (_startInShadow) _allowShow = false;
+            _baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            _configsDir = Path.Combine(_baseDir, "configs");
+            _logsDir = Path.Combine(_baseDir, "logs");
+            Directory.CreateDirectory(_configsDir);
+            Directory.CreateDirectory(_logsDir);
+            Directory.CreateDirectory(Path.Combine(_baseDir, "miners"));
+            _setupPath = Path.Combine(_configsDir, "user-setup.json");
+            _statsPath = Path.Combine(_logsDir, "earned-stats.json");
+
+            InitializeComponent();
+            InitializeTray();
+            LoadStats();
+
+            if (_startInShadow)
+            {
+                this.ShowInTaskbar = false;
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    DiagnoseHardware();
+                    this.BeginInvoke(new Action(delegate
+                    {
+                        LoadSetup();
+                        RefreshEarnedPanel();
+                        StartMining(true);
+                    }));
+                });
+            }
+            else
+            {
+                this.Shown += delegate
+                {
+                    _lblHardware.Text = "Scanning laptop hardware (CPU, GPU, RAM)...";
+                    Application.DoEvents();
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        DiagnoseHardware();
+                        this.BeginInvoke(new Action(delegate
+                        {
+                            LoadSetup();
+                            RefreshEarnedPanel();
+                        }));
+                    });
+                };
+            }
+
+            _monitorTimer = new Timer();
+            _monitorTimer.Interval = 5000;
+            _monitorTimer.Tick += MonitorTimer_Tick;
+            _monitorTimer.Start();
+        }
+
+        private void InitializeComponent()
+        {
+            this.Text = "Been Miner";
+            this.AutoScaleMode = AutoScaleMode.Font;
+            this.Size = new Size(980, 740);
+            this.MinimumSize = new Size(940, 700);
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.BackColor = BgCanvas;
+            this.ForeColor = TextPrimary;
+            this.Font = new Font("Segoe UI", 9.5f);
+            try { this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            // White Minimalist Header
+            Panel pnlHeader = new Panel();
+            pnlHeader.Dock = DockStyle.Top;
+            pnlHeader.Height = 72;
+            pnlHeader.BackColor = BgCard;
+            pnlHeader.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.DrawLine(new Pen(BorderSubtle, 1), 0, pnlHeader.Height - 1, pnlHeader.Width, pnlHeader.Height - 1);
+            };
+
+            PictureBox picLogo = new PictureBox();
+            picLogo.Size = new Size(38, 38);
+            picLogo.Location = new Point(20, 17);
+            picLogo.SizeMode = PictureBoxSizeMode.Zoom;
+            try
+            {
+                Icon appIco = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (appIco != null) picLogo.Image = appIco.ToBitmap();
+            }
+            catch { }
+
+            Label lblTitle = new Label();
+            lblTitle.Text = "Been Miner";
+            lblTitle.Font = new Font("Segoe UI Semibold", 15.5f, FontStyle.Bold);
+            lblTitle.ForeColor = TextPrimary;
+            lblTitle.AutoSize = true;
+            lblTitle.Location = new Point(68, 12);
+
+            Label lblSub = new Label();
+            lblSub.Text = "Minimalist Hardware-Aware Crypto Dashboard";
+            lblSub.Font = new Font("Segoe UI", 8.5f);
+            lblSub.ForeColor = TextMuted;
+            lblSub.AutoSize = true;
+            lblSub.Location = new Point(70, 41);
+
+            _lblStatusBadge = new Label();
+            _lblStatusBadge.Text = "  IDLE  ";
+            _lblStatusBadge.Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold);
+            _lblStatusBadge.BackColor = Color.FromArgb(241, 245, 249);
+            _lblStatusBadge.ForeColor = TextMuted;
+            _lblStatusBadge.AutoSize = true;
+            _lblStatusBadge.Padding = new Padding(8, 4, 8, 4);
+            _lblStatusBadge.Location = new Point(820, 22);
+            _lblStatusBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            pnlHeader.Controls.Add(picLogo);
+            pnlHeader.Controls.Add(lblTitle);
+            pnlHeader.Controls.Add(lblSub);
+            pnlHeader.Controls.Add(_lblStatusBadge);
+
+            // Hardware Banner
+            Panel pnlHw = new Panel();
+            pnlHw.Dock = DockStyle.Top;
+            pnlHw.Height = 56;
+            pnlHw.BackColor = BgCanvas;
+            pnlHw.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.DrawLine(new Pen(BorderSubtle, 1), 0, pnlHw.Height - 1, pnlHw.Width, pnlHw.Height - 1);
+            };
+
+            _lblHardware = new Label();
+            _lblHardware.Text = "Scanning hardware...";
+            _lblHardware.Location = new Point(20, 9);
+            _lblHardware.AutoSize = false;
+            _lblHardware.AutoEllipsis = true;
+            _lblHardware.Size = new Size(760, 20);
+            _lblHardware.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblHardware.ForeColor = TextPrimary;
+            _lblHardware.Font = new Font("Segoe UI Semibold", 9f);
+
+            _lblPowerTemp = new Label();
+            _lblPowerTemp.Text = "Power & Temp: checking...";
+            _lblPowerTemp.Location = new Point(20, 30);
+            _lblPowerTemp.AutoSize = false;
+            _lblPowerTemp.AutoEllipsis = true;
+            _lblPowerTemp.Size = new Size(760, 18);
+            _lblPowerTemp.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblPowerTemp.ForeColor = TextMuted;
+            _lblPowerTemp.Font = new Font("Segoe UI", 8.5f);
+
+            Button btnDiag = new Button();
+            btnDiag.Text = "Re-Diagnose";
+            btnDiag.Size = new Size(112, 30);
+            btnDiag.Location = new Point(840, 13);
+            btnDiag.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnDiag.FlatStyle = FlatStyle.Flat;
+            btnDiag.FlatAppearance.BorderColor = BorderSubtle;
+            btnDiag.BackColor = BgCard;
+            btnDiag.ForeColor = TextPrimary;
+            btnDiag.Click += delegate { DiagnoseHardware(); PopulateCoinLists(); };
+
+            pnlHw.Controls.Add(_lblHardware);
+            pnlHw.Controls.Add(_lblPowerTemp);
+            pnlHw.Controls.Add(btnDiag);
+
+            // Body
+            Panel pnlBody = new Panel();
+            pnlBody.Dock = DockStyle.Fill;
+            pnlBody.AutoScroll = true;
+            pnlBody.BackColor = BgCanvas;
+
+            // Card 1: Intensity & Shadow Mode
+            GroupBox grpMode = CreateMinimalCard("1. Intensity & Shadow Mode", new Point(20, 14), new Size(430, 130));
+            Label lblMode = new Label();
+            lblMode.Text = "Intensity:";
+            lblMode.ForeColor = TextPrimary;
+            lblMode.Location = new Point(14, 30);
+            lblMode.AutoSize = true;
+
+            _cmbMode = new ComboBox();
+            _cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbMode.Location = new Point(88, 27);
+            _cmbMode.Size = new Size(326, 26);
+            _cmbMode.BackColor = BgCard;
+            _cmbMode.ForeColor = TextPrimary;
+            _cmbMode.Items.Add("Hard - Budget Laptop / Full Throttle (100% CPU)");
+            _cmbMode.Items.Add("Auto - Auto-Reduce when laptop is under heavy use");
+            _cmbMode.Items.Add("Low - Quiet & Cool (50% threads, low heat)");
+            _cmbMode.SelectedIndex = 1;
+
+            _chkShadow = new CheckBox();
+            _chkShadow.Text = "Shadow Mode (Auto-start with Windows & run in System Tray)";
+            _chkShadow.ForeColor = TextPrimary;
+            _chkShadow.Location = new Point(14, 68);
+            _chkShadow.Size = new Size(400, 24);
+
+            Label lblShadowNote = new Label();
+            lblShadowNote.Text = "Runs in System Tray and starts automatically via Windows Startup.";
+            lblShadowNote.ForeColor = TextMuted;
+            lblShadowNote.Font = new Font("Segoe UI", 8f);
+            lblShadowNote.Location = new Point(14, 96);
+            lblShadowNote.AutoSize = true;
+
+            grpMode.Controls.Add(lblMode);
+            grpMode.Controls.Add(_cmbMode);
+            grpMode.Controls.Add(_chkShadow);
+            grpMode.Controls.Add(lblShadowNote);
+
+            // Card 2: Compatible Cryptos
+            GroupBox grpCoins = CreateMinimalCard("2. Multiple Compatible Cryptos", new Point(20, 154), new Size(430, 196));
+            _clbCoins = new CheckedListBox();
+            _clbCoins.Location = new Point(14, 26);
+            _clbCoins.Size = new Size(400, 156);
+            _clbCoins.BackColor = BgCanvas;
+            _clbCoins.ForeColor = TextPrimary;
+            _clbCoins.BorderStyle = BorderStyle.FixedSingle;
+            _clbCoins.CheckOnClick = true;
+            _clbCoins.ItemCheck += ClbCoins_ItemCheck;
+            grpCoins.Controls.Add(_clbCoins);
+
+            // Card 3: Wallet & Pool Configuration
+            GroupBox grpWallet = CreateMinimalCard("3. Wallet & Pool Configuration", new Point(466, 14), new Size(442, 206));
+            grpWallet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _lstConfigCoins = new ListBox();
+            _lstConfigCoins.Location = new Point(14, 26);
+            _lstConfigCoins.Size = new Size(115, 164);
+            _lstConfigCoins.BackColor = BgCanvas;
+            _lstConfigCoins.ForeColor = TextPrimary;
+            _lstConfigCoins.BorderStyle = BorderStyle.FixedSingle;
+            _lstConfigCoins.SelectedIndexChanged += LstConfigCoins_SelectedIndexChanged;
+
+            Label lblW = new Label();
+            lblW.Text = "Wallet Address:";
+            lblW.ForeColor = TextPrimary;
+            lblW.Location = new Point(140, 26);
+            lblW.AutoSize = true;
+
+            _txtWallet = new TextBox();
+            _txtWallet.Location = new Point(140, 46);
+            _txtWallet.Size = new Size(286, 24);
+            _txtWallet.BackColor = BgCanvas;
+            _txtWallet.ForeColor = TextPrimary;
+            _txtWallet.BorderStyle = BorderStyle.FixedSingle;
+            _txtWallet.TextChanged += DraftField_Changed;
+
+            Label lblP = new Label();
+            lblP.Text = "Pool URL:";
+            lblP.ForeColor = TextPrimary;
+            lblP.Location = new Point(140, 78);
+            lblP.AutoSize = true;
+
+            _txtPool = new TextBox();
+            _txtPool.Location = new Point(140, 98);
+            _txtPool.Size = new Size(286, 24);
+            _txtPool.BackColor = BgCanvas;
+            _txtPool.ForeColor = TextPrimary;
+            _txtPool.BorderStyle = BorderStyle.FixedSingle;
+            _txtPool.TextChanged += DraftField_Changed;
+
+            Label lblWk = new Label();
+            lblWk.Text = "Worker Name:";
+            lblWk.ForeColor = TextPrimary;
+            lblWk.Location = new Point(140, 130);
+            lblWk.AutoSize = true;
+
+            _txtWorker = new TextBox();
+            _txtWorker.Location = new Point(140, 150);
+            _txtWorker.Size = new Size(162, 24);
+            _txtWorker.BackColor = BgCanvas;
+            _txtWorker.ForeColor = TextPrimary;
+            _txtWorker.BorderStyle = BorderStyle.FixedSingle;
+            _txtWorker.Text = Environment.MachineName;
+
+            _btnSave = new Button();
+            _btnSave.Text = "Save Config";
+            _btnSave.Location = new Point(312, 148);
+            _btnSave.Size = new Size(114, 30);
+            _btnSave.FlatStyle = FlatStyle.Flat;
+            _btnSave.FlatAppearance.BorderSize = 0;
+            _btnSave.BackColor = AccentSky;
+            _btnSave.ForeColor = Color.White;
+            _btnSave.Font = new Font("Segoe UI Semibold", 9f);
+            _btnSave.Click += delegate { SaveSetupFromUI(true); };
+
+            grpWallet.Controls.Add(_lstConfigCoins);
+            grpWallet.Controls.Add(lblW);
+            grpWallet.Controls.Add(_txtWallet);
+            grpWallet.Controls.Add(lblP);
+            grpWallet.Controls.Add(_txtPool);
+            grpWallet.Controls.Add(lblWk);
+            grpWallet.Controls.Add(_txtWorker);
+            grpWallet.Controls.Add(_btnSave);
+
+            // Card 4: Crypto Earned Dashboard
+            GroupBox grpEarned = CreateMinimalCard("Crypto Earned Dashboard", new Point(466, 228), new Size(442, 122));
+            grpEarned.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _lblEarnedTotal = new Label();
+            _lblEarnedTotal.Text = "Est. Total: $0.00000 USD";
+            _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 14f, FontStyle.Bold);
+            _lblEarnedTotal.ForeColor = AccentGreen;
+            _lblEarnedTotal.Location = new Point(14, 28);
+            _lblEarnedTotal.AutoSize = true;
+
+            _lblSessionInfo = new Label();
+            _lblSessionInfo.Text = "Active Session: 0.0 min | Cumulative: 0.0 min";
+            _lblSessionInfo.ForeColor = TextMuted;
+            _lblSessionInfo.Location = new Point(14, 62);
+            _lblSessionInfo.Size = new Size(412, 48);
+
+            grpEarned.Controls.Add(_lblEarnedTotal);
+            grpEarned.Controls.Add(_lblSessionInfo);
+
+            // Action Buttons + Log
+            _btnStartStop = new Button();
+            _btnStartStop.Text = "START MINING";
+            _btnStartStop.Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold);
+            _btnStartStop.Location = new Point(20, 362);
+            _btnStartStop.Size = new Size(208, 40);
+            _btnStartStop.FlatStyle = FlatStyle.Flat;
+            _btnStartStop.FlatAppearance.BorderSize = 0;
+            _btnStartStop.BackColor = TextPrimary;
+            _btnStartStop.ForeColor = Color.White;
+            _btnStartStop.Click += BtnStartStop_Click;
+
+            Button btnHideTray = new Button();
+            btnHideTray.Text = "Hide to Tray (Shadow)";
+            btnHideTray.Location = new Point(240, 362);
+            btnHideTray.Size = new Size(210, 40);
+            btnHideTray.FlatStyle = FlatStyle.Flat;
+            btnHideTray.FlatAppearance.BorderColor = BorderSubtle;
+            btnHideTray.BackColor = BgCard;
+            btnHideTray.ForeColor = TextPrimary;
+            btnHideTray.Click += delegate { MinimizeToTray(); };
+
+            _txtLog = new TextBox();
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.Location = new Point(20, 412);
+            _txtLog.Size = new Size(888, 108);
+            _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            _txtLog.BackColor = BgCard;
+            _txtLog.ForeColor = TextMuted;
+            _txtLog.BorderStyle = BorderStyle.FixedSingle;
+            _txtLog.Font = new Font("Consolas", 8.5f);
+
+            pnlBody.Controls.Add(grpMode);
+            pnlBody.Controls.Add(grpCoins);
+            pnlBody.Controls.Add(grpWallet);
+            pnlBody.Controls.Add(grpEarned);
+            pnlBody.Controls.Add(_btnStartStop);
+            pnlBody.Controls.Add(btnHideTray);
+            pnlBody.Controls.Add(_txtLog);
+
+            this.Controls.Add(pnlBody);
+            this.Controls.Add(pnlHw);
+            this.Controls.Add(pnlHeader);
+            this.FormClosing += MainForm_FormClosing;
+        }
+
+        private GroupBox CreateMinimalCard(string title, Point loc, Size sz)
+        {
+            GroupBox gb = new GroupBox();
+            gb.Text = title;
+            gb.Location = loc;
+            gb.Size = sz;
+            gb.BackColor = BgCard;
+            gb.ForeColor = TextPrimary;
+            gb.Font = new Font("Segoe UI Semibold", 9.5f);
+            return gb;
+        }
+
+        private void InitializeTray()
+        {
+            _trayMenu = new ContextMenuStrip();
+            _trayMenu.Items.Add("Open Been Miner Dashboard", null, delegate { RestoreFromTray(); });
+            _trayMenu.Items.Add("Start / Stop Mining", null, delegate { BtnStartStop_Click(this, EventArgs.Empty); });
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add("Exit Been Miner", null, delegate
+            {
+                StopMining();
+                _trayIcon.Visible = false;
+                Application.Exit();
+            });
+
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Text = "Been Miner";
+            try { _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { _trayIcon.Icon = SystemIcons.Application; }
+            _trayIcon.ContextMenuStrip = _trayMenu;
+            _trayIcon.Visible = true;
+            _trayIcon.DoubleClick += delegate { RestoreFromTray(); };
+        }
+
+        private void MinimizeToTray()
+        {
+            this.Hide();
+            this.ShowInTaskbar = false;
+            _trayIcon.ShowBalloonTip(1500, "Been Miner", "Running in Shadow / Tray mode. Double-click icon to open.", ToolTipIcon.Info);
+        }
+
+        private void RestoreFromTray()
+        {
+            _allowShow = true;
+            this.Show();
+            this.ShowInTaskbar = true;
+            this.WindowState = FormWindowState.Normal;
+            this.BringToFront();
+        }
+
+        private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing && _chkShadow.Checked)
+            {
+                e.Cancel = true;
+                MinimizeToTray();
+                return;
+            }
+            StopMining();
+            if (_trayIcon != null) _trayIcon.Visible = false;
+        }
+
+        private List<CoinSpec> GetCoinCatalog()
+        {
+            return new List<CoinSpec>
+            {
+                new CoinSpec { Code="XMR", Name="Monero (RandomX)", Target="CPU", MinThreads=1, MinVramGB=0, MinerName="xmrig", ExeRelPath="miners\\xmrig\\xmrig.exe", DefaultPool="pool.supportxmr.com:443", Tls=true, EstDailyUsdPerUnit=0.035 },
+                new CoinSpec { Code="VRSC", Name="VerusCoin (VerusHash)", Target="CPU", MinThreads=1, MinVramGB=0, MinerName="hellminer", ExeRelPath="miners\\hellminer\\hellminer.exe", DefaultPool="na.luckpool.net:3956", Tls=false, EstDailyUsdPerUnit=0.025 },
+                new CoinSpec { Code="RTM", Name="Raptoreum (GhostRider)", Target="CPU", MinThreads=2, MinVramGB=0, MinerName="cpuminer-gr", ExeRelPath="miners\\cpuminer-gr\\cpuminer-avx2.exe", DefaultPool="stratum+tcps://us.flockpool.com:5555", Tls=true, EstDailyUsdPerUnit=0.02 },
+                new CoinSpec { Code="BTC_NICEHASH", Name="Bitcoin Payout (NiceHash XMR)", Target="CPU", MinThreads=1, MinVramGB=0, MinerName="xmrig", ExeRelPath="miners\\xmrig\\xmrig.exe", DefaultPool="randomxmonero.auto.nicehash.com:9200", Tls=false, EstDailyUsdPerUnit=0.035 },
+                new CoinSpec { Code="ERG", Name="Ergo (Autolykos2)", Target="GPU", MinThreads=1, MinVramGB=3.0, MinerName="lolMiner", ExeRelPath="miners\\lolMiner\\lolMiner.exe", DefaultPool="erg.2miners.com:8888", Tls=false, EstDailyUsdPerUnit=0.06 },
+                new CoinSpec { Code="RVN", Name="Ravencoin (KawPow)", Target="GPU", MinThreads=1, MinVramGB=4.5, MinerName="rigel", ExeRelPath="miners\\rigel\\rigel.exe", DefaultPool="rvn.2miners.com:6060", Tls=false, EstDailyUsdPerUnit=0.08 }
+            };
+        }
+
+        private void DiagnoseHardware()
+        {
+            try
+            {
+                foreach (ManagementObject obj in new ManagementObjectSearcher("SELECT Manufacturer, Model, TotalPhysicalMemory FROM Win32_ComputerSystem").Get())
+                {
+                    _model = string.Format("{0} {1}", obj["Manufacturer"], obj["Model"]).Trim();
+                    _ramGB = Math.Round(Convert.ToDouble(obj["TotalPhysicalMemory"]) / (1024.0 * 1024.0 * 1024.0), 2);
+                }
+                foreach (ManagementObject obj in new ManagementObjectSearcher("SELECT Name, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor").Get())
+                {
+                    _cpuName = Convert.ToString(obj["Name"]).Trim();
+                    _cores = Convert.ToInt32(obj["NumberOfCores"]);
+                    _threads = Convert.ToInt32(obj["NumberOfLogicalProcessors"]);
+                    break;
+                }
+            }
+            catch { }
+
+            _vramGB = 0;
+            _gpuName = "Integrated / None";
+            _gpuTemp = "N/A";
+            try
+            {
+                Process p = new Process();
+                p.StartInfo.FileName = "nvidia-smi";
+                p.StartInfo.Arguments = "--query-gpu=name,memory.total,temperature.gpu --format=csv,noheader,nounits";
+                p.StartInfo.UseShellExecute = false;
+                p.StartInfo.RedirectStandardOutput = true;
+                p.StartInfo.CreateNoWindow = true;
+                p.Start();
+                string outStr = p.StandardOutput.ReadToEnd().Trim();
+                p.WaitForExit(3000);
+                if (!string.IsNullOrEmpty(outStr))
+                {
+                    string[] parts = outStr.Split(',');
+                    if (parts.Length >= 2)
+                    {
+                        _gpuName = parts[0].Trim();
+                        double mib;
+                        if (double.TryParse(parts[1].Trim(), out mib)) _vramGB = Math.Round(mib / 1024.0, 2);
+                        if (parts.Length >= 3) _gpuTemp = parts[2].Trim() + " C";
+                    }
+                }
+            }
+            catch { }
+
+            _compatibleCoins.Clear();
+            foreach (CoinSpec c in GetCoinCatalog())
+            {
+                if (c.Target == "CPU" && _threads >= c.MinThreads) _compatibleCoins.Add(c);
+                else if (c.Target == "GPU" && _vramGB >= c.MinVramGB) _compatibleCoins.Add(c);
+            }
+
+            string hwText = string.Format("{0}  |  {1} ({2}C/{3}T)  |  {4} GB RAM  |  GPU: {5} ({6} GB)", _model, _cpuName, _cores, _threads, _ramGB, _gpuName, _vramGB);
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(delegate
+                {
+                    _lblHardware.Text = hwText;
+                    UpdatePowerTempLabel();
+                    Log(string.Format("Diagnosed: {0} | Compatible coins: {1}", _model, _compatibleCoins.Count));
+                }));
+            }
+            else
+            {
+                _lblHardware.Text = hwText;
+                UpdatePowerTempLabel();
+                Log(string.Format("Diagnosed: {0} | Compatible coins: {1}", _model, _compatibleCoins.Count));
+            }
+        }
+
+        private void UpdatePowerTempLabel()
+        {
+            string ac = "AC / Desktop";
+            try
+            {
+                foreach (ManagementObject b in new ManagementObjectSearcher("SELECT BatteryStatus, EstimatedChargeRemaining FROM Win32_Battery").Get())
+                {
+                    int st = Convert.ToInt32(b["BatteryStatus"]);
+                    int pct = Convert.ToInt32(b["EstimatedChargeRemaining"]);
+                    ac = (st == 2 ? "AC Plugged In" : "On Battery") + " (" + pct + "%)";
+                    break;
+                }
+            }
+            catch { }
+            _lblPowerTemp.Text = string.Format("Power: {0}  |  GPU Temp: {1}", ac, _gpuTemp);
+        }
+
+        private void PopulateCoinLists()
+        {
+            _clbCoins.Items.Clear();
+            foreach (CoinSpec c in _compatibleCoins)
+            {
+                _clbCoins.Items.Add(string.Format("{0} - {1} [{2}]", c.Code, c.Name, c.Target));
+            }
+        }
+
+        private void LoadSetup()
+        {
+            PopulateCoinLists();
+            if (!File.Exists(_setupPath))
+            {
+                if (_clbCoins.Items.Count > 0) _clbCoins.SetItemChecked(0, true);
+                return;
+            }
+            try
+            {
+                JavaScriptSerializer js = new JavaScriptSerializer();
+                _setup = js.Deserialize<UserSetup>(File.ReadAllText(_setupPath));
+                if (_setup == null) return;
+
+                if (_setup.mode == "Hard") _cmbMode.SelectedIndex = 0;
+                else if (_setup.mode == "Low") _cmbMode.SelectedIndex = 2;
+                else _cmbMode.SelectedIndex = 1;
+
+                _chkShadow.Checked = _setup.shadowMode;
+                if (!string.IsNullOrEmpty(_setup.worker)) _txtWorker.Text = _setup.worker;
+
+                if (_setup.coins != null)
+                {
+                    foreach (CoinConfigEntry entry in _setup.coins)
+                    {
+                        _draftWallets[entry.coin] = entry.wallet ?? "";
+                        _draftPools[entry.coin] = entry.pool ?? "";
+                        for (int i = 0; i < _compatibleCoins.Count; i++)
+                        {
+                            if (_compatibleCoins[i].Code == entry.coin)
+                                _clbCoins.SetItemChecked(i, true);
+                        }
+                    }
+                }
+                RefreshConfigCoinSelector();
+            }
+            catch (Exception ex)
+            {
+                Log("LoadSetup error: " + ex.Message);
+            }
+        }
+
+        private void ClbCoins_ItemCheck(object sender, ItemCheckEventArgs e)
+        {
+            BeginInvoke(new Action(RefreshConfigCoinSelector));
+        }
+
+        private void RefreshConfigCoinSelector()
+        {
+            string prev = _lstConfigCoins.SelectedItem as string;
+            _lstConfigCoins.Items.Clear();
+            foreach (int idx in _clbCoins.CheckedIndices)
+            {
+                _lstConfigCoins.Items.Add(_compatibleCoins[idx].Code);
+            }
+            if (_lstConfigCoins.Items.Count > 0)
+            {
+                int sel = prev != null ? _lstConfigCoins.Items.IndexOf(prev) : 0;
+                _lstConfigCoins.SelectedIndex = sel >= 0 ? sel : 0;
+            }
+            else
+            {
+                _txtWallet.Text = "";
+                _txtPool.Text = "";
+            }
+        }
+
+        private void LstConfigCoins_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            string code = _lstConfigCoins.SelectedItem as string;
+            if (string.IsNullOrEmpty(code)) return;
+            CoinSpec spec = _compatibleCoins.Find(delegate(CoinSpec c) { return c.Code == code; });
+            _txtWallet.Text = _draftWallets.ContainsKey(code) ? _draftWallets[code] : "";
+            _txtPool.Text = _draftPools.ContainsKey(code) ? _draftPools[code] : (spec != null ? spec.DefaultPool : "");
+        }
+
+        private void DraftField_Changed(object sender, EventArgs e)
+        {
+            string code = _lstConfigCoins.SelectedItem as string;
+            if (string.IsNullOrEmpty(code)) return;
+            _draftWallets[code] = _txtWallet.Text.Trim();
+            _draftPools[code] = _txtPool.Text.Trim();
+        }
+
+        private bool SaveSetupFromUI(bool showMsg)
+        {
+            string mode = _cmbMode.SelectedIndex == 0 ? "Hard" : (_cmbMode.SelectedIndex == 2 ? "Low" : "Auto");
+            int threadsHint = mode == "Hard" ? 100 : (mode == "Low" ? 50 : 85);
+            int cpuCap = mode == "Hard" ? 100 : (mode == "Low" ? 85 : 95);
+            string prio = mode == "Hard" ? "Normal" : "BelowNormal";
+
+            List<CoinConfigEntry> entries = new List<CoinConfigEntry>();
+            foreach (int idx in _clbCoins.CheckedIndices)
+            {
+                CoinSpec spec = _compatibleCoins[idx];
+                string w = _draftWallets.ContainsKey(spec.Code) ? _draftWallets[spec.Code] : "";
+                string p = _draftPools.ContainsKey(spec.Code) && !string.IsNullOrEmpty(_draftPools[spec.Code]) ? _draftPools[spec.Code] : spec.DefaultPool;
+                entries.Add(new CoinConfigEntry
+                {
+                    coin = spec.Code,
+                    coinName = spec.Name,
+                    target = spec.Target,
+                    minerName = spec.MinerName,
+                    exeRelPath = spec.ExeRelPath,
+                    wallet = w,
+                    worker = _txtWorker.Text.Trim(),
+                    pool = p,
+                    tls = spec.Tls
+                });
+            }
+
+            _setup = new UserSetup
+            {
+                mode = mode,
+                threadsHint = threadsHint,
+                cpuMaxPct = cpuCap,
+                priority = prio,
+                autoReduce = (mode == "Auto"),
+                shadowMode = _chkShadow.Checked,
+                worker = _txtWorker.Text.Trim(),
+                coins = entries,
+                updatedAt = DateTime.Now.ToString("o")
+            };
+
+            JavaScriptSerializer js = new JavaScriptSerializer();
+            File.WriteAllText(_setupPath, js.Serialize(_setup), Encoding.UTF8);
+            ApplyShadowStartupRegistry(_chkShadow.Checked);
+            Log("Saved configuration (" + mode + ", " + entries.Count + " coins, Shadow=" + _chkShadow.Checked + ").");
+            if (showMsg) MessageBox.Show("Configuration saved!", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
+        }
+
+        private void ApplyShadowStartupRegistry(bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (key == null) return;
+                    if (enable)
+                        key.SetValue("BeenMiner", "\"" + Application.ExecutablePath + "\" --shadow");
+                    else
+                        key.DeleteValue("BeenMiner", false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Startup registry note: " + ex.Message);
+            }
+        }
+
+        private void BtnStartStop_Click(object sender, EventArgs e)
+        {
+            if (_isMining) StopMining();
+            else StartMining(false);
+        }
+
+        private void StartMining(bool silent)
+        {
+            if (!silent) SaveSetupFromUI(false);
+            if (_setup == null || _setup.coins == null || _setup.coins.Count == 0)
+            {
+                if (!silent) MessageBox.Show("Please select at least 1 compatible cryptocurrency.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            SetCpuCap(_setup.cpuMaxPct);
+            int launched = 0;
+            int threads = Math.Max(1, (int)Math.Floor(_threads * (_setup.threadsHint / 100.0)));
+            ProcessPriorityClass prio = _setup.priority == "Normal" ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal;
+
+            foreach (CoinConfigEntry entry in _setup.coins)
+            {
+                if (string.IsNullOrEmpty(entry.wallet))
+                {
+                    Log("Skip " + entry.coin + ": wallet address is empty.");
+                    continue;
+                }
+                string exePath = Path.Combine(_baseDir, entry.exeRelPath);
+                if (!File.Exists(exePath))
+                {
+                    Log("Skip " + entry.coin + ": miner binary not found at " + entry.exeRelPath);
+                    continue;
+                }
+
+                string args = BuildMinerArgs(entry, threads);
+                try
+                {
+                    Process proc = new Process();
+                    proc.StartInfo.FileName = exePath;
+                    proc.StartInfo.Arguments = args;
+                    proc.StartInfo.WorkingDirectory = Path.GetDirectoryName(exePath);
+                    if (silent || _chkShadow.Checked)
+                    {
+                        proc.StartInfo.WindowStyle = ProcessWindowStyle.Hidden;
+                        proc.StartInfo.CreateNoWindow = true;
+                        proc.StartInfo.UseShellExecute = false;
+                    }
+                    else
+                    {
+                        proc.StartInfo.WindowStyle = ProcessWindowStyle.Minimized;
+                    }
+                    proc.Start();
+                    proc.PriorityClass = prio;
+                    _activeMiners.Add(proc);
+                    launched++;
+                    Log("Started " + entry.coin + " (" + entry.minerName + " PID " + proc.Id + ").");
+                }
+                catch (Exception ex)
+                {
+                    Log("Failed " + entry.coin + ": " + ex.Message);
+                }
+            }
+
+            if (launched > 0)
+            {
+                _isMining = true;
+                _sessionStart = DateTime.Now;
+                _btnStartStop.Text = "STOP MINING";
+                _btnStartStop.BackColor = Color.FromArgb(220, 38, 38);
+                _lblStatusBadge.Text = "  MINING (" + _setup.mode.ToUpper() + ")  ";
+                _lblStatusBadge.BackColor = Color.FromArgb(209, 250, 229);
+                _lblStatusBadge.ForeColor = Color.FromArgb(6, 95, 70);
+            }
+            else if (!silent)
+            {
+                MessageBox.Show("No miners could be started. Make sure your wallet address is filled in and the miner .exe is placed in the miners\\ folder.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                SetCpuCap(100);
+            }
+        }
+
+        private string BuildMinerArgs(CoinConfigEntry entry, int threads)
+        {
+            if (entry.coin == "XMR" || entry.coin == "BTC_NICEHASH")
+                return string.Format("-o {0} -u {1}.{2} -p x --threads={3} {4}", entry.pool, entry.wallet, entry.worker, threads, entry.tls ? "--tls" : "");
+            if (entry.coin == "VRSC")
+                return string.Format("-c stratum+tcp://{0} -u {1}.{2} -p x --cpu {3}", entry.pool, entry.wallet, entry.worker, threads);
+            if (entry.coin == "RTM")
+                return string.Format("-a gr -o {0} -u {1}.{2} -p x -t {3}", entry.pool, entry.wallet, entry.worker, threads);
+            if (entry.coin == "ERG")
+                return string.Format("--algo AUTOLYKOS2 --pool {0} --user {1}.{2}", entry.pool, entry.wallet, entry.worker);
+            return string.Format("-a kawpow -o stratum+tcp://{0} -u {1}.{2}", entry.pool, entry.wallet, entry.worker);
+        }
+
+        private void StopMining()
+        {
+            foreach (Process p in _activeMiners)
+            {
+                try { if (!p.HasExited) p.Kill(); } catch { }
+            }
+            _activeMiners.Clear();
+            _isMining = false;
+            _isAutoReduced = false;
+            SetCpuCap(100);
+            SaveStats();
+
+            _btnStartStop.Text = "START MINING";
+            _btnStartStop.BackColor = TextPrimary;
+            _lblStatusBadge.Text = "  IDLE  ";
+            _lblStatusBadge.BackColor = Color.FromArgb(241, 245, 249);
+            _lblStatusBadge.ForeColor = TextMuted;
+            Log("Mining stopped. CPU cap restored to 100%.");
+        }
+
+        private void MonitorTimer_Tick(object sender, EventArgs e)
+        {
+            UpdatePowerTempLabel();
+            if (!_isMining) return;
+
+            double dayFrac = 5.0 / 86400.0;
+            double usdDelta = 0;
+            if (_setup != null && _setup.coins != null)
+            {
+                foreach (CoinConfigEntry entry in _setup.coins)
+                {
+                    CoinSpec spec = _compatibleCoins.Find(delegate(CoinSpec c) { return c.Code == entry.coin; });
+                    if (spec != null) usdDelta += spec.EstDailyUsdPerUnit * dayFrac;
+                }
+            }
+            _stats.totalMinutes += (5.0 / 60.0);
+            _stats.totalEstUsd += usdDelta;
+            RefreshEarnedPanel();
+
+            if (_setup != null && _setup.autoReduce)
+            {
+                double cpuLoad = 0;
+                try
+                {
+                    foreach (ManagementObject obj in new ManagementObjectSearcher("SELECT LoadPercentage FROM Win32_Processor").Get())
+                    {
+                        cpuLoad = Convert.ToDouble(obj["LoadPercentage"]);
+                        break;
+                    }
+                }
+                catch { }
+
+                if (cpuLoad >= 92 && !_isAutoReduced)
+                {
+                    SetCpuCap(65);
+                    foreach (Process p in _activeMiners) { try { if (!p.HasExited) p.PriorityClass = ProcessPriorityClass.Idle; } catch { } }
+                    _isAutoReduced = true;
+                    _idleStreak = 0;
+                    _lblStatusBadge.Text = "  AUTO-REDUCED  ";
+                    _lblStatusBadge.BackColor = Color.FromArgb(254, 243, 199);
+                    _lblStatusBadge.ForeColor = Color.FromArgb(146, 64, 14);
+                    Log("Auto-Reduce triggered (CPU load high -> capped at 65%).");
+                }
+                else if (cpuLoad < 80 && _isAutoReduced)
+                {
+                    _idleStreak++;
+                    if (_idleStreak >= 3)
+                    {
+                        SetCpuCap(_setup.cpuMaxPct);
+                        foreach (Process p in _activeMiners) { try { if (!p.HasExited) p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { } }
+                        _isAutoReduced = false;
+                        _idleStreak = 0;
+                        _lblStatusBadge.Text = "  MINING (AUTO)  ";
+                        _lblStatusBadge.BackColor = Color.FromArgb(209, 250, 229);
+                        _lblStatusBadge.ForeColor = Color.FromArgb(6, 95, 70);
+                        Log("Auto-Reduce restored (" + _setup.cpuMaxPct + "%).");
+                    }
+                }
+            }
+        }
+
+        private void SetCpuCap(int pct)
+        {
+            try
+            {
+                Process p = new Process();
+                p.StartInfo.FileName = "powercfg";
+                p.StartInfo.Arguments = "/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX " + pct;
+                p.StartInfo.CreateNoWindow = true;
+                p.StartInfo.UseShellExecute = false;
+                p.Start();
+                p.WaitForExit(2000);
+
+                Process p2 = new Process();
+                p2.StartInfo.FileName = "powercfg";
+                p2.StartInfo.Arguments = "/setactive SCHEME_CURRENT";
+                p2.StartInfo.CreateNoWindow = true;
+                p2.StartInfo.UseShellExecute = false;
+                p2.Start();
+                p2.WaitForExit(2000);
+            }
+            catch { }
+        }
+
+        private void LoadStats()
+        {
+            if (File.Exists(_statsPath))
+            {
+                try { _stats = new JavaScriptSerializer().Deserialize<EarnedStats>(File.ReadAllText(_statsPath)); }
+                catch { }
+            }
+            if (_stats == null)
+                _stats = new EarnedStats { totalMinutes = 0, totalEstUsd = 0, coinEstAmount = new Dictionary<string, double>() };
+        }
+
+        private void SaveStats()
+        {
+            try
+            {
+                _stats.lastUpdated = DateTime.Now.ToString("o");
+                File.WriteAllText(_statsPath, new JavaScriptSerializer().Serialize(_stats), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private void RefreshEarnedPanel()
+        {
+            double sessMin = _isMining ? (DateTime.Now - _sessionStart).TotalMinutes : 0;
+            _lblEarnedTotal.Text = string.Format("Est. Total: ${0:F5} USD", _stats.totalEstUsd);
+            _lblSessionInfo.Text = string.Format("Active Session: {0:F1} min  |  Cumulative: {1:F1} min\r\nActual payout balances are tracked by your mining pool.", sessMin, _stats.totalMinutes);
+        }
+
+        private void Log(string msg)
+        {
+            if (_txtLog == null) return;
+            _txtLog.AppendText(string.Format("[{0}] {1}\r\n", DateTime.Now.ToString("HH:mm:ss"), msg));
+        }
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            try
+            {
+                try { SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                bool shadow = false;
+                foreach (string a in args)
+                {
+                    if (a.Equals("--shadow", StringComparison.OrdinalIgnoreCase)) shadow = true;
+                }
+                Application.Run(new MainForm(shadow));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Been Miner startup error:\n\n" + ex.ToString(), "Been Miner Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+}

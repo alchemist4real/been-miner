@@ -1,0 +1,13 @@
+# Runtime logs & user-specific wallet configs
+logs/
+configs/user-setup.json
+configs/xmrig-cpu-safe.json
+
+# Downloaded third-party miner binaries
+miners/*.exe
+miners/**/*.exe
+miners/**/*.dll
+
+# Compiled binaries (distributed via GitHub Releases)
+BeenMiner.exe
+BeenMiner-Setup.exe
