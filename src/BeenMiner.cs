@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -48,9 +49,89 @@ namespace BeenMiner
         public string priority { get; set; }
         public bool autoReduce { get; set; }
         public bool shadowMode { get; set; }
+        public bool consentAccepted { get; set; }
         public string worker { get; set; }
         public List<CoinConfigEntry> coins { get; set; }
         public string updatedAt { get; set; }
+    }
+
+    public static class CryptoConfigHelper
+    {
+        private const string OuterPrefix = "BEEN1:";
+        private const string InnerMagic = "BEEN_CFG_V1|";
+
+        public static string Encrypt(string plainJson, string passphrase)
+        {
+            if (string.IsNullOrEmpty(passphrase)) throw new ArgumentException("Passphrase cannot be empty.");
+            byte[] salt = new byte[16];
+            byte[] iv = new byte[16];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(salt);
+                rng.GetBytes(iv);
+            }
+
+            byte[] plainBytes = Encoding.UTF8.GetBytes(InnerMagic + plainJson);
+            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(passphrase, salt, 100000))
+            using (AesCryptoServiceProvider aes = new AesCryptoServiceProvider())
+            {
+                aes.KeySize = 256;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+                aes.Key = kdf.GetBytes(32);
+                aes.IV = iv;
+
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    ms.Write(salt, 0, salt.Length);
+                    ms.Write(iv, 0, iv.Length);
+                    using (CryptoStream cs = new CryptoStream(ms, aes.CreateEncryptor(), CryptoStreamMode.Write))
+                    {
+                        cs.Write(plainBytes, 0, plainBytes.Length);
+                        cs.FlushFinalBlock();
+                    }
+                    return OuterPrefix + Convert.ToBase64String(ms.ToArray());
+                }
+            }
+        }
+
+        public static string Decrypt(string encryptedPayload, string passphrase)
+        {
+            if (string.IsNullOrWhiteSpace(encryptedPayload)) throw new ArgumentException("Encrypted text/file is empty.");
+            if (string.IsNullOrEmpty(passphrase)) throw new ArgumentException("Passphrase cannot be empty.");
+
+            string trimmed = encryptedPayload.Trim();
+            if (!trimmed.StartsWith(OuterPrefix)) throw new Exception("Invalid format (missing BEEN1: header).");
+            byte[] all = Convert.FromBase64String(trimmed.Substring(OuterPrefix.Length));
+            if (all.Length < 48) throw new Exception("Corrupted encrypted payload.");
+
+            byte[] salt = new byte[16];
+            byte[] iv = new byte[16];
+            byte[] cipher = new byte[all.Length - 32];
+            Buffer.BlockCopy(all, 0, salt, 0, 16);
+            Buffer.BlockCopy(all, 16, iv, 0, 16);
+            Buffer.BlockCopy(all, 32, cipher, 0, cipher.Length);
+
+            using (Rfc2898DeriveBytes kdf = new Rfc2898DeriveBytes(passphrase, salt, 100000))
+            using (AesCryptoServiceProvider aes = new AesCryptoServiceProvider())
+            {
+                aes.KeySize = 256;
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+                aes.Key = kdf.GetBytes(32);
+                aes.IV = iv;
+
+                using (MemoryStream ms = new MemoryStream())
+                using (CryptoStream cs = new CryptoStream(ms, aes.CreateDecryptor(), CryptoStreamMode.Write))
+                {
+                    cs.Write(cipher, 0, cipher.Length);
+                    cs.FlushFinalBlock();
+                    string decoded = Encoding.UTF8.GetString(ms.ToArray());
+                    if (!decoded.StartsWith(InnerMagic)) throw new Exception("Wrong passphrase or corrupted data.");
+                    return decoded.Substring(InnerMagic.Length);
+                }
+            }
+        }
     }
 
     public class EarnedStats
@@ -114,6 +195,7 @@ namespace BeenMiner
         private readonly Dictionary<string, string> _draftWallets = new Dictionary<string, string>();
         private readonly Dictionary<string, string> _draftPools = new Dictionary<string, string>();
         private bool _allowShow = true;
+        private bool _consentAccepted = false;
 
         protected override void SetVisibleCore(bool value)
         {
@@ -467,6 +549,26 @@ namespace BeenMiner
             btnHideTray.ForeColor = TextPrimary;
             btnHideTray.Click += delegate { MinimizeToTray(); };
 
+            Button btnImportEnc = new Button();
+            btnImportEnc.Text = "Import Encrypted";
+            btnImportEnc.Location = new Point(466, 362);
+            btnImportEnc.Size = new Size(215, 40);
+            btnImportEnc.FlatStyle = FlatStyle.Flat;
+            btnImportEnc.FlatAppearance.BorderColor = BorderSubtle;
+            btnImportEnc.BackColor = BgCard;
+            btnImportEnc.ForeColor = TextPrimary;
+            btnImportEnc.Click += delegate { ShowImportEncryptedDialog(); };
+
+            Button btnExportEnc = new Button();
+            btnExportEnc.Text = "Export Encrypted";
+            btnExportEnc.Location = new Point(693, 362);
+            btnExportEnc.Size = new Size(215, 40);
+            btnExportEnc.FlatStyle = FlatStyle.Flat;
+            btnExportEnc.FlatAppearance.BorderColor = BorderSubtle;
+            btnExportEnc.BackColor = BgCard;
+            btnExportEnc.ForeColor = TextPrimary;
+            btnExportEnc.Click += delegate { ShowExportEncryptedDialog(); };
+
             _txtLog = new TextBox();
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
@@ -485,6 +587,8 @@ namespace BeenMiner
             pnlBody.Controls.Add(grpEarned);
             pnlBody.Controls.Add(_btnStartStop);
             pnlBody.Controls.Add(btnHideTray);
+            pnlBody.Controls.Add(btnImportEnc);
+            pnlBody.Controls.Add(btnExportEnc);
             pnlBody.Controls.Add(_txtLog);
 
             this.Controls.Add(pnlBody);
@@ -685,6 +789,7 @@ namespace BeenMiner
                 else _cmbMode.SelectedIndex = 1;
 
                 _chkShadow.Checked = _setup.shadowMode;
+                _consentAccepted = _setup.consentAccepted;
                 if (!string.IsNullOrEmpty(_setup.worker)) _txtWorker.Text = _setup.worker;
 
                 if (_setup.coins != null)
@@ -750,8 +855,202 @@ namespace BeenMiner
             _draftPools[code] = _txtPool.Text.Trim();
         }
 
+        private bool EnsureInformedConsent()
+        {
+            if (_consentAccepted) return true;
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Informed Consent & Local-Only Privacy";
+                dlg.Size = new Size(520, 340);
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = BgCard;
+                dlg.ForeColor = TextPrimary;
+                dlg.Font = new Font("Segoe UI", 9.5f);
+
+                Label hdr = new Label();
+                hdr.Text = "Privacy & Informed Consent";
+                hdr.Font = new Font("Segoe UI Semibold", 12f, FontStyle.Bold);
+                hdr.Location = new Point(20, 16);
+                hdr.AutoSize = true;
+
+                TextBox body = new TextBox();
+                body.Multiline = true;
+                body.ReadOnly = true;
+                body.BorderStyle = BorderStyle.FixedSingle;
+                body.BackColor = BgCanvas;
+                body.ForeColor = TextPrimary;
+                body.Location = new Point(20, 50);
+                body.Size = new Size(464, 155);
+                body.Text =
+                    "1. 100% LOCAL-ONLY CONFIGURATION:\r\n" +
+                    "   Your wallet addresses, passphrases, and mining configuration are stored\r\n" +
+                    "   strictly on this device and are NEVER sent to any Been Miner server.\r\n\r\n" +
+                    "2. THIRD-PARTY POOL CONNECTION:\r\n" +
+                    "   When you start mining, your local miner binary connects ONLY to the\r\n" +
+                    "   mining pool URL you configured to submit work for your wallet.\r\n\r\n" +
+                    "3. HARDWARE & POWER NOTICE:\r\n" +
+                    "   Mining increases CPU/GPU load, electricity use, and heat.";
+
+                CheckBox chk = new CheckBox();
+                chk.Text = "I understand and consent (local-only config, no data sent to servers).";
+                chk.Location = new Point(20, 218);
+                chk.Size = new Size(464, 24);
+
+                Button btnOk = new Button();
+                btnOk.Text = "I Agree & Continue";
+                btnOk.Enabled = false;
+                btnOk.Location = new Point(334, 254);
+                btnOk.Size = new Size(150, 32);
+                btnOk.FlatStyle = FlatStyle.Flat;
+                btnOk.FlatAppearance.BorderSize = 0;
+                btnOk.BackColor = TextPrimary;
+                btnOk.ForeColor = Color.White;
+                btnOk.DialogResult = DialogResult.OK;
+
+                chk.CheckedChanged += delegate { btnOk.Enabled = chk.Checked; };
+
+                Button btnCancel = new Button();
+                btnCancel.Text = "Decline";
+                btnCancel.Location = new Point(232, 254);
+                btnCancel.Size = new Size(92, 32);
+                btnCancel.FlatStyle = FlatStyle.Flat;
+                btnCancel.BackColor = BgCard;
+                btnCancel.DialogResult = DialogResult.Cancel;
+
+                dlg.Controls.Add(hdr);
+                dlg.Controls.Add(body);
+                dlg.Controls.Add(chk);
+                dlg.Controls.Add(btnOk);
+                dlg.Controls.Add(btnCancel);
+
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _consentAccepted = true;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        private void ShowExportEncryptedDialog()
+        {
+            if (!SaveSetupFromUI(false)) return;
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Export Encrypted Configuration";
+                dlg.Size = new Size(540, 370);
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = BgCard;
+                dlg.ForeColor = TextPrimary;
+                dlg.Font = new Font("Segoe UI", 9.5f);
+
+                Label lblP = new Label { Text = "Encryption Passphrase:", Location = new Point(20, 16), AutoSize = true };
+                TextBox txtPass = new TextBox { Location = new Point(20, 38), Size = new Size(340, 24), UseSystemPasswordChar = true, BorderStyle = BorderStyle.FixedSingle };
+                Button btnGen = new Button { Text = "Encrypt", Location = new Point(370, 37), Size = new Size(134, 26), FlatStyle = FlatStyle.Flat, BackColor = AccentSky, ForeColor = Color.White };
+
+                Label lblOut = new Label { Text = "Encrypted Text (AES-256, 100% local):", Location = new Point(20, 74), AutoSize = true };
+                TextBox txtOut = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Location = new Point(20, 96), Size = new Size(484, 170), BackColor = BgCanvas, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.5f) };
+
+                Button btnCopy = new Button { Text = "Copy Text", Enabled = false, Location = new Point(20, 280), Size = new Size(140, 32), FlatStyle = FlatStyle.Flat, BackColor = BgCanvas };
+                Button btnSaveFile = new Button { Text = "Save .been File", Enabled = false, Location = new Point(172, 280), Size = new Size(150, 32), FlatStyle = FlatStyle.Flat, BackColor = TextPrimary, ForeColor = Color.White };
+                Button btnClose = new Button { Text = "Close", Location = new Point(414, 280), Size = new Size(90, 32), FlatStyle = FlatStyle.Flat, BackColor = BgCard };
+
+                btnGen.Click += delegate
+                {
+                    if (string.IsNullOrEmpty(txtPass.Text)) { MessageBox.Show("Enter a passphrase first.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    string json = new JavaScriptSerializer().Serialize(_setup);
+                    txtOut.Text = CryptoConfigHelper.Encrypt(json, txtPass.Text);
+                    btnCopy.Enabled = true;
+                    btnSaveFile.Enabled = true;
+                };
+                btnCopy.Click += delegate { Clipboard.SetText(txtOut.Text); MessageBox.Show("Encrypted config copied to clipboard.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Information); };
+                btnSaveFile.Click += delegate
+                {
+                    using (SaveFileDialog sfd = new SaveFileDialog { Filter = "Been Encrypted Config (*.been)|*.been|Text File (*.txt)|*.txt", FileName = "been-miner-config.been" })
+                    {
+                        if (sfd.ShowDialog() == DialogResult.OK)
+                        {
+                            File.WriteAllText(sfd.FileName, txtOut.Text, Encoding.UTF8);
+                            MessageBox.Show("Saved encrypted file to:\n" + sfd.FileName, "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                    }
+                };
+                btnClose.Click += delegate { dlg.Close(); };
+
+                dlg.Controls.AddRange(new Control[] { lblP, txtPass, btnGen, lblOut, txtOut, btnCopy, btnSaveFile, btnClose });
+                dlg.ShowDialog(this);
+            }
+        }
+
+        private void ShowImportEncryptedDialog()
+        {
+            if (!EnsureInformedConsent()) return;
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Import Encrypted Configuration";
+                dlg.Size = new Size(540, 380);
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = BgCard;
+                dlg.ForeColor = TextPrimary;
+                dlg.Font = new Font("Segoe UI", 9.5f);
+
+                Label lblIn = new Label { Text = "Paste Encrypted Text (BEEN1:...) or Load a .been File:", Location = new Point(20, 16), AutoSize = true };
+                TextBox txtIn = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Location = new Point(20, 38), Size = new Size(484, 155), BackColor = BgCanvas, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.5f) };
+                Button btnFile = new Button { Text = "Load .been File...", Location = new Point(20, 204), Size = new Size(150, 28), FlatStyle = FlatStyle.Flat, BackColor = BgCanvas };
+
+                Label lblP = new Label { Text = "Decryption Passphrase:", Location = new Point(20, 244), AutoSize = true };
+                TextBox txtPass = new TextBox { Location = new Point(20, 266), Size = new Size(340, 24), UseSystemPasswordChar = true, BorderStyle = BorderStyle.FixedSingle };
+
+                Button btnApply = new Button { Text = "Decrypt & Apply", Location = new Point(360, 298), Size = new Size(144, 34), FlatStyle = FlatStyle.Flat, FlatAppearance = { BorderSize = 0 }, BackColor = TextPrimary, ForeColor = Color.White };
+                Button btnCancel = new Button { Text = "Cancel", Location = new Point(256, 298), Size = new Size(94, 34), FlatStyle = FlatStyle.Flat, BackColor = BgCard };
+
+                btnFile.Click += delegate
+                {
+                    using (OpenFileDialog ofd = new OpenFileDialog { Filter = "Been Encrypted Config (*.been;*.txt)|*.been;*.txt|All Files (*.*)|*.*" })
+                    {
+                        if (ofd.ShowDialog() == DialogResult.OK) txtIn.Text = File.ReadAllText(ofd.FileName, Encoding.UTF8);
+                    }
+                };
+                btnApply.Click += delegate
+                {
+                    try
+                    {
+                        string json = CryptoConfigHelper.Decrypt(txtIn.Text, txtPass.Text);
+                        UserSetup imported = new JavaScriptSerializer().Deserialize<UserSetup>(json);
+                        if (imported == null) throw new Exception("Invalid configuration JSON.");
+                        imported.consentAccepted = true;
+                        File.WriteAllText(_setupPath, new JavaScriptSerializer().Serialize(imported), Encoding.UTF8);
+                        _draftWallets.Clear();
+                        _draftPools.Clear();
+                        for (int i = 0; i < _clbCoins.Items.Count; i++) _clbCoins.SetItemChecked(i, false);
+                        LoadSetup();
+                        ApplyShadowStartupRegistry(_chkShadow.Checked);
+                        Log("Imported encrypted configuration locally (" + (imported.coins != null ? imported.coins.Count : 0) + " coins).");
+                        MessageBox.Show("Encrypted configuration decrypted and applied locally!", "Import", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        dlg.Close();
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Decryption failed: " + ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                };
+                btnCancel.Click += delegate { dlg.Close(); };
+
+                dlg.Controls.AddRange(new Control[] { lblIn, txtIn, btnFile, lblP, txtPass, btnApply, btnCancel });
+                dlg.ShowDialog(this);
+            }
+        }
+
         private bool SaveSetupFromUI(bool showMsg)
         {
+            if (!EnsureInformedConsent()) return false;
             string mode = _cmbMode.SelectedIndex == 0 ? "Hard" : (_cmbMode.SelectedIndex == 2 ? "Low" : "Auto");
             int threadsHint = mode == "Hard" ? 100 : (mode == "Low" ? 50 : 85);
             int cpuCap = mode == "Hard" ? 100 : (mode == "Low" ? 85 : 95);
@@ -785,6 +1084,7 @@ namespace BeenMiner
                 priority = prio,
                 autoReduce = (mode == "Auto"),
                 shadowMode = _chkShadow.Checked,
+                consentAccepted = _consentAccepted,
                 worker = _txtWorker.Text.Trim(),
                 coins = entries,
                 updatedAt = DateTime.Now.ToString("o")

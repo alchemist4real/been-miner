@@ -2,6 +2,7 @@
 logs/
 configs/user-setup.json
 configs/xmrig-cpu-safe.json
+*.been
 
 # Downloaded third-party miner binaries
 miners/*.exe

@@ -70,7 +70,15 @@ Or download `BeenMiner-Setup.exe` directly from the [Latest Release](https://git
 
 ---
 
-## 6. Build From Source (Developers)
+## 6. Privacy, Informed Consent & Encrypted Configs
+
+- **100% Local-Only:** Your wallet addresses, passphrases, and configurations are stored **only on your device** and are **never sent to any Been Miner server** (Been Miner has no backend or telemetry).
+- **Informed Consent:** Before saving, importing, or mining, Been Miner displays a clear consent prompt explaining local storage, third-party pool connections, and hardware load.
+- **Encrypted Backup & Transfer (`AES-256`):** Use **Export Encrypted** to save your entire config (including wallets) as an encrypted `BEEN1:...` text string or `.been` file protected by your passphrase, and **Import Encrypted** to restore it on any laptop.
+
+---
+
+## 7. Build From Source (Developers)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\Build-BeenMiner.ps1
