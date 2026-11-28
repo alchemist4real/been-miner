@@ -146,7 +146,7 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.0";
+        private const string AppVersion = "1.0.1";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]
@@ -338,7 +338,7 @@ namespace BeenMiner
             lblSub.Location = new Point(70, 41);
 
             Button btnUpdate = new Button();
-            btnUpdate.Text = "Check Update";
+            btnUpdate.Text = "Update App";
             btnUpdate.Size = new Size(108, 28);
             btnUpdate.Location = new Point(700, 22);
             btnUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -1515,18 +1515,6 @@ namespace BeenMiner
                         Version remoteVer, localVer;
                         if (!Version.TryParse(tag, out remoteVer) || !Version.TryParse(AppVersion, out localVer)) return;
 
-                        if (remoteVer <= localVer)
-                        {
-                            if (!silent)
-                            {
-                                this.BeginInvoke(new Action(delegate
-                                {
-                                    MessageBox.Show("You are already on the latest version (v" + AppVersion + ").", "Been Miner Updater", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                                }));
-                            }
-                            return;
-                        }
-
                         string downloadUrl = null;
                         object assetsObj;
                         if (rel.TryGetValue("assets", out assetsObj) && assetsObj is System.Collections.ArrayList)
@@ -1543,6 +1531,26 @@ namespace BeenMiner
                         }
 
                         if (string.IsNullOrEmpty(downloadUrl)) return;
+
+                        if (remoteVer <= localVer)
+                        {
+                            if (!silent)
+                            {
+                                this.BeginInvoke(new Action(delegate
+                                {
+                                    DialogResult reAns = MessageBox.Show(
+                                        "You are already on v" + AppVersion + " (Latest: v" + tag + ").\n\nRe-download and update the installed app anyway?",
+                                        "Been Miner Updater",
+                                        MessageBoxButtons.YesNo,
+                                        MessageBoxIcon.Information);
+                                    if (reAns == DialogResult.Yes)
+                                    {
+                                        PerformSelfUpdate(downloadUrl, tag);
+                                    }
+                                }));
+                            }
+                            return;
+                        }
 
                         this.BeginInvoke(new Action(delegate
                         {
@@ -1624,10 +1632,10 @@ namespace BeenMiner
 
                     string apiUrl = null;
                     string assetMatch = "win";
-                    if (entry.minerName == "xmrig") { apiUrl = "https://api.github.com/repos/xmrig/xmrig/releases/latest"; assetMatch = "msvc-win64.zip"; }
+                    if (entry.minerName == "xmrig") { apiUrl = "https://api.github.com/repos/xmrig/xmrig/releases/latest"; assetMatch = "windows-x64.zip"; }
                     else if (entry.minerName == "lolMiner") { apiUrl = "https://api.github.com/repos/Lolliedieb/lolMiner-releases/releases/latest"; assetMatch = "Win64.zip"; }
                     else if (entry.minerName == "rigel") { apiUrl = "https://api.github.com/repos/rigelminer/rigel/releases/latest"; assetMatch = "win.zip"; }
-                    else if (entry.minerName == "cpuminer-gr") { apiUrl = "https://api.github.com/repos/WyvernTKC/cpuminer-gr-avx2/releases/latest"; assetMatch = "win64.zip"; }
+                    else if (entry.minerName == "cpuminer-gr") { apiUrl = "https://api.github.com/repos/WyvernTKC/cpuminer-gr-avx2/releases/latest"; assetMatch = "windows.7z"; }
 
                     if (apiUrl == null)
                     {
@@ -1643,7 +1651,8 @@ namespace BeenMiner
                             wc.Headers.Add("User-Agent", "BeenMiner/" + AppVersion);
                             string json = wc.DownloadString(apiUrl);
                             Dictionary<string, object> rel = js.Deserialize<Dictionary<string, object>>(json);
-                            string zipUrl = null;
+                            string archiveUrl = null;
+                            string archiveExt = ".zip";
                             if (rel != null && rel.ContainsKey("assets") && rel["assets"] is System.Collections.ArrayList)
                             {
                                 foreach (object item in (System.Collections.ArrayList)rel["assets"])
@@ -1651,28 +1660,44 @@ namespace BeenMiner
                                     Dictionary<string, object> asset = item as Dictionary<string, object>;
                                     if (asset == null) continue;
                                     string name = Convert.ToString(asset["name"]);
-                                    if (name.IndexOf(assetMatch, StringComparison.OrdinalIgnoreCase) >= 0 && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                    if (name.IndexOf(assetMatch, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                        (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase)))
                                     {
-                                        zipUrl = Convert.ToString(asset["browser_download_url"]);
+                                        archiveUrl = Convert.ToString(asset["browser_download_url"]);
+                                        archiveExt = name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) ? ".7z" : ".zip";
                                         break;
                                     }
                                 }
                             }
-                            if (string.IsNullOrEmpty(zipUrl))
+                            if (string.IsNullOrEmpty(archiveUrl))
                             {
-                                this.BeginInvoke(new Action(delegate { Log("No .zip asset found for " + entry.minerName + " (may need manual download)."); }));
+                                this.BeginInvoke(new Action(delegate { Log("No Windows archive found for " + entry.minerName + " (may need manual download)."); }));
                                 continue;
                             }
 
                             string tmpDir = Path.Combine(_baseDir, "miners\\_tmp_" + entry.minerName);
-                            string zipFile = tmpDir + ".zip";
+                            string archiveFile = tmpDir + archiveExt;
                             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
-                            if (File.Exists(zipFile)) File.Delete(zipFile);
+                            if (File.Exists(archiveFile)) File.Delete(archiveFile);
+                            Directory.CreateDirectory(tmpDir);
 
                             this.BeginInvoke(new Action(delegate { Log("Downloading " + entry.minerName + "..."); }));
-                            wc.DownloadFile(zipUrl, zipFile);
-                            ZipFile.ExtractToDirectory(zipFile, tmpDir);
-                            File.Delete(zipFile);
+                            wc.DownloadFile(archiveUrl, archiveFile);
+                            if (archiveExt == ".zip")
+                            {
+                                ZipFile.ExtractToDirectory(archiveFile, tmpDir);
+                            }
+                            else
+                            {
+                                Process tarProc = new Process();
+                                tarProc.StartInfo.FileName = "tar.exe";
+                                tarProc.StartInfo.Arguments = string.Format("-xf \"{0}\" -C \"{1}\"", archiveFile, tmpDir);
+                                tarProc.StartInfo.CreateNoWindow = true;
+                                tarProc.StartInfo.UseShellExecute = false;
+                                tarProc.Start();
+                                tarProc.WaitForExit(30000);
+                            }
+                            File.Delete(archiveFile);
 
                             string targetExeName = Path.GetFileName(entry.exeRelPath);
                             string[] found = Directory.GetFiles(tmpDir, targetExeName, SearchOption.AllDirectories);
