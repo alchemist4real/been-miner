@@ -75,6 +75,7 @@ Or download `BeenMiner-Setup.exe` directly from the [Latest Release](https://git
 - **100% Local-Only:** Your wallet addresses, passphrases, and configurations are stored **only on your device** and are **never sent to any Been Miner server** (Been Miner has no backend or telemetry).
 - **Informed Consent:** Before saving, importing, or mining, Been Miner displays a clear consent prompt explaining local storage, third-party pool connections, and hardware load.
 - **Encrypted Backup & Transfer (`AES-256`):** Use **Export Encrypted** to save your entire config (including wallets) as an encrypted `BEEN1:...` text string or `.been` file protected by your passphrase, and **Import Encrypted** to restore it on any laptop.
+- **Built-in Auto-Updater:** Checks GitHub Releases automatically on startup (or manually via **Check Update**) and replaces `BeenMiner.exe` in-place.
 
 ---
 

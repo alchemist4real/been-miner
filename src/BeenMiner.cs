@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Management;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -144,6 +145,9 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
+        private const string AppVersion = "1.0.0";
+        private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
+
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
@@ -244,6 +248,7 @@ namespace BeenMiner
                         LoadSetup();
                         RefreshEarnedPanel();
                         StartMining(true);
+                        CheckForUpdatesAsync(true);
                     }));
                 });
             }
@@ -260,6 +265,7 @@ namespace BeenMiner
                         {
                             LoadSetup();
                             RefreshEarnedPanel();
+                            CheckForUpdatesAsync(true);
                         }));
                     });
                 };
@@ -312,11 +318,23 @@ namespace BeenMiner
             lblTitle.Location = new Point(68, 12);
 
             Label lblSub = new Label();
-            lblSub.Text = "Minimalist Hardware-Aware Crypto Dashboard";
+            lblSub.Text = "v" + AppVersion + "  |  Minimalist Hardware-Aware Crypto Dashboard";
             lblSub.Font = new Font("Segoe UI", 8.5f);
             lblSub.ForeColor = TextMuted;
             lblSub.AutoSize = true;
             lblSub.Location = new Point(70, 41);
+
+            Button btnUpdate = new Button();
+            btnUpdate.Text = "Check Update";
+            btnUpdate.Size = new Size(108, 28);
+            btnUpdate.Location = new Point(700, 22);
+            btnUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnUpdate.FlatStyle = FlatStyle.Flat;
+            btnUpdate.FlatAppearance.BorderColor = BorderSubtle;
+            btnUpdate.BackColor = BgCanvas;
+            btnUpdate.ForeColor = TextPrimary;
+            btnUpdate.Font = new Font("Segoe UI", 8.5f);
+            btnUpdate.Click += delegate { CheckForUpdatesAsync(false); };
 
             _lblStatusBadge = new Label();
             _lblStatusBadge.Text = "  IDLE  ";
@@ -331,6 +349,7 @@ namespace BeenMiner
             pnlHeader.Controls.Add(picLogo);
             pnlHeader.Controls.Add(lblTitle);
             pnlHeader.Controls.Add(lblSub);
+            pnlHeader.Controls.Add(btnUpdate);
             pnlHeader.Controls.Add(_lblStatusBadge);
 
             // Hardware Banner
@@ -1340,6 +1359,117 @@ namespace BeenMiner
             double sessMin = _isMining ? (DateTime.Now - _sessionStart).TotalMinutes : 0;
             _lblEarnedTotal.Text = string.Format("Est. Total: ${0:F5} USD", _stats.totalEstUsd);
             _lblSessionInfo.Text = string.Format("Active Session: {0:F1} min  |  Cumulative: {1:F1} min\r\nActual payout balances are tracked by your mining pool.", sessMin, _stats.totalMinutes);
+        }
+
+        private void CheckForUpdatesAsync(bool silent)
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "BeenMiner/" + AppVersion);
+                        string json = wc.DownloadString(LatestReleaseApi);
+                        JavaScriptSerializer js = new JavaScriptSerializer();
+                        Dictionary<string, object> rel = js.Deserialize<Dictionary<string, object>>(json);
+                        if (rel == null || !rel.ContainsKey("tag_name")) return;
+
+                        string tag = Convert.ToString(rel["tag_name"]).Trim().TrimStart('v', 'V');
+                        Version remoteVer, localVer;
+                        if (!Version.TryParse(tag, out remoteVer) || !Version.TryParse(AppVersion, out localVer)) return;
+
+                        if (remoteVer <= localVer)
+                        {
+                            if (!silent)
+                            {
+                                this.BeginInvoke(new Action(delegate
+                                {
+                                    MessageBox.Show("You are already on the latest version (v" + AppVersion + ").", "Been Miner Updater", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                }));
+                            }
+                            return;
+                        }
+
+                        string downloadUrl = null;
+                        object assetsObj;
+                        if (rel.TryGetValue("assets", out assetsObj) && assetsObj is System.Collections.ArrayList)
+                        {
+                            foreach (object item in (System.Collections.ArrayList)assetsObj)
+                            {
+                                Dictionary<string, object> asset = item as Dictionary<string, object>;
+                                if (asset != null && Convert.ToString(asset["name"]).Equals("BeenMiner.exe", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    downloadUrl = Convert.ToString(asset["browser_download_url"]);
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(downloadUrl)) return;
+
+                        this.BeginInvoke(new Action(delegate
+                        {
+                            if (silent && _startInShadow) return;
+                            DialogResult ans = MessageBox.Show(
+                                "A new version of Been Miner (v" + tag + ") is available!\nCurrent version: v" + AppVersion + "\n\nDownload and install update now?",
+                                "Been Miner Auto-Updater",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (ans == DialogResult.Yes)
+                            {
+                                PerformSelfUpdate(downloadUrl, tag);
+                            }
+                        }));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!silent)
+                    {
+                        this.BeginInvoke(new Action(delegate
+                        {
+                            MessageBox.Show("Update check failed: " + ex.Message, "Been Miner Updater", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }));
+                    }
+                }
+            });
+        }
+
+        private void PerformSelfUpdate(string downloadUrl, string newVersion)
+        {
+            try
+            {
+                Log("Downloading Been Miner v" + newVersion + "...");
+                string currentExe = Application.ExecutablePath;
+                string newExe = currentExe + ".new";
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                using (WebClient wc = new WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "BeenMiner/" + AppVersion);
+                    wc.DownloadFile(downloadUrl, newExe);
+                }
+
+                StopMining();
+                if (_trayIcon != null) _trayIcon.Visible = false;
+
+                string relaunchArgs = _startInShadow ? " --shadow" : "";
+                string cmdArgs = string.Format("/c timeout /t 2 /nobreak >nul & move /y \"{0}\" \"{1}\" & start \"\" \"{1}\"{2}", newExe, currentExe, relaunchArgs);
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "cmd.exe";
+                psi.Arguments = cmdArgs;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.CreateNoWindow = true;
+                Process.Start(psi);
+
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Auto-update failed: " + ex.Message, "Been Miner Updater", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void Log(string msg)
