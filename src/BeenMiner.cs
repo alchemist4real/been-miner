@@ -146,7 +146,7 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.2";
+        private const string AppVersion = "1.0.3";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]
@@ -198,6 +198,10 @@ namespace BeenMiner
         private TextBox _txtLog;
         private Button _btnStartStop;
         private Button _btnSave;
+        private Panel _pnlConfigSection;
+        private Label _lblSummaryConfig;
+        private Button _btnToggleConfig;
+        private bool _configExpanded = true;
 
         // Live public API rates (defaults used until fetched)
         private double _rateIdr = 16000.0;
@@ -295,8 +299,8 @@ namespace BeenMiner
         {
             this.Text = "Been Miner";
             this.AutoScaleMode = AutoScaleMode.Font;
-            this.Size = new Size(980, 740);
-            this.MinimumSize = new Size(940, 700);
+            this.ClientSize = new Size(948, 820);
+            this.MinimumSize = new Size(920, 480);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = BgCanvas;
             this.ForeColor = TextPrimary;
@@ -411,23 +415,62 @@ namespace BeenMiner
             pnlHw.Controls.Add(_lblPowerTemp);
             pnlHw.Controls.Add(btnDiag);
 
-            // Body
-            Panel pnlBody = new Panel();
-            pnlBody.Dock = DockStyle.Fill;
-            pnlBody.AutoScroll = true;
-            pnlBody.BackColor = BgCanvas;
+            // Summary Bar (always visible, toggles Config Section)
+            Panel pnlSummaryBar = new Panel();
+            pnlSummaryBar.Dock = DockStyle.Top;
+            pnlSummaryBar.Height = 48;
+            pnlSummaryBar.BackColor = BgCard;
+            pnlSummaryBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.DrawLine(new Pen(BorderSubtle, 1), 0, pnlSummaryBar.Height - 1, pnlSummaryBar.Width, pnlSummaryBar.Height - 1);
+            };
+
+            _lblSummaryConfig = new Label();
+            _lblSummaryConfig.Text = "Profile: Not configured yet — set up Mode, Cryptos & Wallet below.";
+            _lblSummaryConfig.Location = new Point(20, 14);
+            _lblSummaryConfig.AutoSize = false;
+            _lblSummaryConfig.AutoEllipsis = true;
+            _lblSummaryConfig.Size = new Size(760, 20);
+            _lblSummaryConfig.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblSummaryConfig.ForeColor = TextPrimary;
+            _lblSummaryConfig.Font = new Font("Segoe UI Semibold", 9f);
+
+            _btnToggleConfig = new Button();
+            _btnToggleConfig.Text = "Hide Config ▲";
+            _btnToggleConfig.Size = new Size(126, 28);
+            _btnToggleConfig.Location = new Point(802, 10);
+            _btnToggleConfig.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnToggleConfig.FlatStyle = FlatStyle.Flat;
+            _btnToggleConfig.FlatAppearance.BorderColor = BorderSubtle;
+            _btnToggleConfig.BackColor = BgCanvas;
+            _btnToggleConfig.ForeColor = TextPrimary;
+            _btnToggleConfig.Font = new Font("Segoe UI Semibold", 8.5f);
+            _btnToggleConfig.Click += delegate { SetConfigExpanded(!_configExpanded); };
+
+            pnlSummaryBar.Controls.Add(_lblSummaryConfig);
+            pnlSummaryBar.Controls.Add(_btnToggleConfig);
+
+            // Collapsible Configuration Section
+            _pnlConfigSection = new Panel();
+            _pnlConfigSection.Dock = DockStyle.Top;
+            _pnlConfigSection.Height = 354;
+            _pnlConfigSection.BackColor = BgCanvas;
+            _pnlConfigSection.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.DrawLine(new Pen(BorderSubtle, 1), 0, _pnlConfigSection.Height - 1, _pnlConfigSection.Width, _pnlConfigSection.Height - 1);
+            };
 
             // Card 1: Intensity & Shadow Mode
-            GroupBox grpMode = CreateMinimalCard("1. Intensity & Shadow Mode", new Point(20, 14), new Size(430, 130));
+            GroupBox grpMode = CreateMinimalCard("1. Intensity & Shadow Mode", new Point(20, 12), new Size(430, 128));
             Label lblMode = new Label();
             lblMode.Text = "Intensity:";
             lblMode.ForeColor = TextPrimary;
-            lblMode.Location = new Point(14, 30);
+            lblMode.Location = new Point(14, 28);
             lblMode.AutoSize = true;
 
             _cmbMode = new ComboBox();
             _cmbMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbMode.Location = new Point(88, 27);
+            _cmbMode.Location = new Point(88, 25);
             _cmbMode.Size = new Size(326, 26);
             _cmbMode.BackColor = BgCard;
             _cmbMode.ForeColor = TextPrimary;
@@ -439,14 +482,14 @@ namespace BeenMiner
             _chkShadow = new CheckBox();
             _chkShadow.Text = "Shadow Mode (Auto-start with Windows & run in System Tray)";
             _chkShadow.ForeColor = TextPrimary;
-            _chkShadow.Location = new Point(14, 68);
+            _chkShadow.Location = new Point(14, 65);
             _chkShadow.Size = new Size(400, 24);
 
             Label lblShadowNote = new Label();
-            lblShadowNote.Text = "Runs in System Tray and starts automatically via Windows Startup.";
+            lblShadowNote.Text = "Runs silently in System Tray via Windows Startup.";
             lblShadowNote.ForeColor = TextMuted;
             lblShadowNote.Font = new Font("Segoe UI", 8f);
-            lblShadowNote.Location = new Point(14, 96);
+            lblShadowNote.Location = new Point(14, 93);
             lblShadowNote.AutoSize = true;
 
             grpMode.Controls.Add(lblMode);
@@ -455,10 +498,10 @@ namespace BeenMiner
             grpMode.Controls.Add(lblShadowNote);
 
             // Card 2: Compatible Cryptos
-            GroupBox grpCoins = CreateMinimalCard("2. Multiple Compatible Cryptos", new Point(20, 154), new Size(430, 196));
+            GroupBox grpCoins = CreateMinimalCard("2. Multiple Compatible Cryptos", new Point(20, 148), new Size(430, 192));
             _clbCoins = new CheckedListBox();
             _clbCoins.Location = new Point(14, 26);
-            _clbCoins.Size = new Size(400, 156);
+            _clbCoins.Size = new Size(400, 152);
             _clbCoins.BackColor = BgCanvas;
             _clbCoins.ForeColor = TextPrimary;
             _clbCoins.BorderStyle = BorderStyle.FixedSingle;
@@ -467,12 +510,12 @@ namespace BeenMiner
             grpCoins.Controls.Add(_clbCoins);
 
             // Card 3: Wallet & Pool Configuration
-            GroupBox grpWallet = CreateMinimalCard("3. Wallet & Pool Configuration", new Point(466, 14), new Size(442, 206));
+            GroupBox grpWallet = CreateMinimalCard("3. Wallet & Pool Configuration", new Point(466, 12), new Size(462, 328));
             grpWallet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lstConfigCoins = new ListBox();
             _lstConfigCoins.Location = new Point(14, 26);
-            _lstConfigCoins.Size = new Size(115, 164);
+            _lstConfigCoins.Size = new Size(115, 286);
             _lstConfigCoins.BackColor = BgCanvas;
             _lstConfigCoins.ForeColor = TextPrimary;
             _lstConfigCoins.BorderStyle = BorderStyle.FixedSingle;
@@ -485,8 +528,9 @@ namespace BeenMiner
             lblW.AutoSize = true;
 
             _txtWallet = new TextBox();
-            _txtWallet.Location = new Point(140, 44);
-            _txtWallet.Size = new Size(286, 24);
+            _txtWallet.Location = new Point(140, 46);
+            _txtWallet.Size = new Size(306, 24);
+            _txtWallet.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _txtWallet.BackColor = BgCanvas;
             _txtWallet.ForeColor = TextPrimary;
             _txtWallet.BorderStyle = BorderStyle.FixedSingle;
@@ -495,20 +539,22 @@ namespace BeenMiner
             _lblWalletValid = new Label();
             _lblWalletValid.Text = "";
             _lblWalletValid.Font = new Font("Segoe UI", 7.5f);
-            _lblWalletValid.Location = new Point(140, 69);
+            _lblWalletValid.Location = new Point(140, 72);
             _lblWalletValid.AutoSize = false;
             _lblWalletValid.AutoEllipsis = true;
-            _lblWalletValid.Size = new Size(286, 15);
+            _lblWalletValid.Size = new Size(306, 16);
+            _lblWalletValid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             Label lblP = new Label();
             lblP.Text = "Pool URL:";
             lblP.ForeColor = TextPrimary;
-            lblP.Location = new Point(140, 86);
+            lblP.Location = new Point(140, 94);
             lblP.AutoSize = true;
 
             _txtPool = new TextBox();
-            _txtPool.Location = new Point(140, 105);
-            _txtPool.Size = new Size(286, 24);
+            _txtPool.Location = new Point(140, 114);
+            _txtPool.Size = new Size(306, 24);
+            _txtPool.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _txtPool.BackColor = BgCanvas;
             _txtPool.ForeColor = TextPrimary;
             _txtPool.BorderStyle = BorderStyle.FixedSingle;
@@ -517,27 +563,54 @@ namespace BeenMiner
             Label lblWk = new Label();
             lblWk.Text = "Worker Name:";
             lblWk.ForeColor = TextPrimary;
-            lblWk.Location = new Point(140, 134);
+            lblWk.Location = new Point(140, 148);
             lblWk.AutoSize = true;
 
             _txtWorker = new TextBox();
-            _txtWorker.Location = new Point(140, 154);
-            _txtWorker.Size = new Size(162, 24);
+            _txtWorker.Location = new Point(140, 168);
+            _txtWorker.Size = new Size(182, 24);
             _txtWorker.BackColor = BgCanvas;
             _txtWorker.ForeColor = TextPrimary;
             _txtWorker.BorderStyle = BorderStyle.FixedSingle;
             _txtWorker.Text = Environment.MachineName;
 
             _btnSave = new Button();
-            _btnSave.Text = "Save Config";
-            _btnSave.Location = new Point(312, 152);
-            _btnSave.Size = new Size(114, 30);
+            _btnSave.Text = "Save & Collapse";
+            _btnSave.Location = new Point(330, 166);
+            _btnSave.Size = new Size(116, 30);
             _btnSave.FlatStyle = FlatStyle.Flat;
             _btnSave.FlatAppearance.BorderSize = 0;
             _btnSave.BackColor = AccentSky;
             _btnSave.ForeColor = Color.White;
             _btnSave.Font = new Font("Segoe UI Semibold", 9f);
             _btnSave.Click += delegate { SaveSetupFromUI(true); };
+
+            Label lblEncNote = new Label();
+            lblEncNote.Text = "Encrypted Backup (100% Local AES-256):";
+            lblEncNote.ForeColor = TextMuted;
+            lblEncNote.Font = new Font("Segoe UI", 8f);
+            lblEncNote.Location = new Point(140, 214);
+            lblEncNote.AutoSize = true;
+
+            Button btnImportEnc = new Button();
+            btnImportEnc.Text = "Import Encrypted";
+            btnImportEnc.Location = new Point(140, 236);
+            btnImportEnc.Size = new Size(148, 34);
+            btnImportEnc.FlatStyle = FlatStyle.Flat;
+            btnImportEnc.FlatAppearance.BorderColor = BorderSubtle;
+            btnImportEnc.BackColor = BgCanvas;
+            btnImportEnc.ForeColor = TextPrimary;
+            btnImportEnc.Click += delegate { ShowImportEncryptedDialog(); };
+
+            Button btnExportEnc = new Button();
+            btnExportEnc.Text = "Export Encrypted";
+            btnExportEnc.Location = new Point(298, 236);
+            btnExportEnc.Size = new Size(148, 34);
+            btnExportEnc.FlatStyle = FlatStyle.Flat;
+            btnExportEnc.FlatAppearance.BorderColor = BorderSubtle;
+            btnExportEnc.BackColor = BgCanvas;
+            btnExportEnc.ForeColor = TextPrimary;
+            btnExportEnc.Click += delegate { ShowExportEncryptedDialog(); };
 
             grpWallet.Controls.Add(_lstConfigCoins);
             grpWallet.Controls.Add(lblW);
@@ -548,50 +621,62 @@ namespace BeenMiner
             grpWallet.Controls.Add(lblWk);
             grpWallet.Controls.Add(_txtWorker);
             grpWallet.Controls.Add(_btnSave);
+            grpWallet.Controls.Add(lblEncNote);
+            grpWallet.Controls.Add(btnImportEnc);
+            grpWallet.Controls.Add(btnExportEnc);
+
+            _pnlConfigSection.Controls.Add(grpMode);
+            _pnlConfigSection.Controls.Add(grpCoins);
+            _pnlConfigSection.Controls.Add(grpWallet);
+
+            // Main Dashboard Panel (always visible)
+            Panel pnlDashboard = new Panel();
+            pnlDashboard.Dock = DockStyle.Fill;
+            pnlDashboard.BackColor = BgCanvas;
 
             // Card 4: Crypto Earned Dashboard
-            GroupBox grpEarned = CreateMinimalCard("Crypto Earned & Live Multi-Currency", new Point(466, 228), new Size(442, 122));
+            GroupBox grpEarned = CreateMinimalCard("Crypto Earned & Live Multi-Currency", new Point(20, 12), new Size(908, 122));
             grpEarned.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblEarnedTotal = new Label();
             _lblEarnedTotal.Text = "Total Asset: Rp 0 IDR ($0.00000)";
-            _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold);
+            _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 12.5f, FontStyle.Bold);
             _lblEarnedTotal.ForeColor = AccentGreen;
             _lblEarnedTotal.Location = new Point(14, 24);
             _lblEarnedTotal.AutoSize = false;
             _lblEarnedTotal.AutoEllipsis = true;
-            _lblEarnedTotal.Size = new Size(318, 24);
+            _lblEarnedTotal.Size = new Size(760, 26);
             _lblEarnedTotal.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             Button btnRefreshRates = new Button();
             btnRefreshRates.Text = "Refresh Rates";
-            btnRefreshRates.Size = new Size(94, 24);
-            btnRefreshRates.Location = new Point(336, 23);
+            btnRefreshRates.Size = new Size(106, 26);
+            btnRefreshRates.Location = new Point(786, 23);
             btnRefreshRates.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRefreshRates.FlatStyle = FlatStyle.Flat;
             btnRefreshRates.FlatAppearance.BorderColor = BorderSubtle;
             btnRefreshRates.BackColor = BgCanvas;
             btnRefreshRates.ForeColor = TextPrimary;
-            btnRefreshRates.Font = new Font("Segoe UI", 8f);
+            btnRefreshRates.Font = new Font("Segoe UI", 8.5f);
             btnRefreshRates.Click += delegate { FetchLiveRatesAsync(); };
 
             _lblSessionInfo = new Label();
             _lblSessionInfo.Text = "Session: 0.0 min | Total: 0.0 min";
             _lblSessionInfo.ForeColor = TextPrimary;
-            _lblSessionInfo.Font = new Font("Segoe UI", 8.5f);
-            _lblSessionInfo.Location = new Point(14, 52);
+            _lblSessionInfo.Font = new Font("Segoe UI", 9f);
+            _lblSessionInfo.Location = new Point(14, 54);
             _lblSessionInfo.AutoSize = false;
             _lblSessionInfo.AutoEllipsis = true;
-            _lblSessionInfo.Size = new Size(416, 20);
+            _lblSessionInfo.Size = new Size(880, 20);
             _lblSessionInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblLiveRates = new Label();
             _lblLiveRates.Text = "Live Rates: fetching...";
             _lblLiveRates.ForeColor = TextMuted;
-            _lblLiveRates.Font = new Font("Segoe UI", 8f);
-            _lblLiveRates.Location = new Point(14, 74);
+            _lblLiveRates.Font = new Font("Segoe UI", 8.5f);
+            _lblLiveRates.Location = new Point(14, 78);
             _lblLiveRates.AutoSize = false;
-            _lblLiveRates.Size = new Size(416, 40);
+            _lblLiveRates.Size = new Size(880, 38);
             _lblLiveRates.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             grpEarned.Controls.Add(_lblEarnedTotal);
@@ -603,8 +688,8 @@ namespace BeenMiner
             _btnStartStop = new Button();
             _btnStartStop.Text = "START MINING";
             _btnStartStop.Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold);
-            _btnStartStop.Location = new Point(20, 362);
-            _btnStartStop.Size = new Size(208, 40);
+            _btnStartStop.Location = new Point(20, 146);
+            _btnStartStop.Size = new Size(220, 40);
             _btnStartStop.FlatStyle = FlatStyle.Flat;
             _btnStartStop.FlatAppearance.BorderSize = 0;
             _btnStartStop.BackColor = TextPrimary;
@@ -613,7 +698,7 @@ namespace BeenMiner
 
             Button btnHideTray = new Button();
             btnHideTray.Text = "Hide to Tray (Shadow)";
-            btnHideTray.Location = new Point(240, 362);
+            btnHideTray.Location = new Point(252, 146);
             btnHideTray.Size = new Size(210, 40);
             btnHideTray.FlatStyle = FlatStyle.Flat;
             btnHideTray.FlatAppearance.BorderColor = BorderSubtle;
@@ -621,52 +706,55 @@ namespace BeenMiner
             btnHideTray.ForeColor = TextPrimary;
             btnHideTray.Click += delegate { MinimizeToTray(); };
 
-            Button btnImportEnc = new Button();
-            btnImportEnc.Text = "Import Encrypted";
-            btnImportEnc.Location = new Point(466, 362);
-            btnImportEnc.Size = new Size(215, 40);
-            btnImportEnc.FlatStyle = FlatStyle.Flat;
-            btnImportEnc.FlatAppearance.BorderColor = BorderSubtle;
-            btnImportEnc.BackColor = BgCard;
-            btnImportEnc.ForeColor = TextPrimary;
-            btnImportEnc.Click += delegate { ShowImportEncryptedDialog(); };
-
-            Button btnExportEnc = new Button();
-            btnExportEnc.Text = "Export Encrypted";
-            btnExportEnc.Location = new Point(693, 362);
-            btnExportEnc.Size = new Size(215, 40);
-            btnExportEnc.FlatStyle = FlatStyle.Flat;
-            btnExportEnc.FlatAppearance.BorderColor = BorderSubtle;
-            btnExportEnc.BackColor = BgCard;
-            btnExportEnc.ForeColor = TextPrimary;
-            btnExportEnc.Click += delegate { ShowExportEncryptedDialog(); };
-
             _txtLog = new TextBox();
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
             _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.Location = new Point(20, 412);
-            _txtLog.Size = new Size(888, 108);
+            _txtLog.Location = new Point(20, 198);
+            _txtLog.Size = new Size(908, 86);
             _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             _txtLog.BackColor = BgCard;
             _txtLog.ForeColor = TextMuted;
             _txtLog.BorderStyle = BorderStyle.FixedSingle;
             _txtLog.Font = new Font("Consolas", 8.5f);
 
-            pnlBody.Controls.Add(grpMode);
-            pnlBody.Controls.Add(grpCoins);
-            pnlBody.Controls.Add(grpWallet);
-            pnlBody.Controls.Add(grpEarned);
-            pnlBody.Controls.Add(_btnStartStop);
-            pnlBody.Controls.Add(btnHideTray);
-            pnlBody.Controls.Add(btnImportEnc);
-            pnlBody.Controls.Add(btnExportEnc);
-            pnlBody.Controls.Add(_txtLog);
+            pnlDashboard.Controls.Add(grpEarned);
+            pnlDashboard.Controls.Add(_btnStartStop);
+            pnlDashboard.Controls.Add(btnHideTray);
+            pnlDashboard.Controls.Add(_txtLog);
 
-            this.Controls.Add(pnlBody);
+            // Add docked controls (bottom-to-top z-order for DockStyle.Top!)
+            this.Controls.Add(pnlDashboard);
+            this.Controls.Add(_pnlConfigSection);
+            this.Controls.Add(pnlSummaryBar);
             this.Controls.Add(pnlHw);
             this.Controls.Add(pnlHeader);
             this.FormClosing += MainForm_FormClosing;
+        }
+
+        private void SetConfigExpanded(bool expanded)
+        {
+            _configExpanded = expanded;
+            if (_pnlConfigSection != null) _pnlConfigSection.Visible = expanded;
+            if (_btnToggleConfig != null) _btnToggleConfig.Text = expanded ? "Hide Config ▲" : "Edit Config ▼";
+            if (!_startInShadow && this.WindowState == FormWindowState.Normal)
+            {
+                this.ClientSize = new Size(this.ClientSize.Width, expanded ? 820 : 475);
+            }
+        }
+
+        private void UpdateSummaryBar()
+        {
+            if (_lblSummaryConfig == null) return;
+            if (_setup == null || _setup.coins == null || _setup.coins.Count == 0)
+            {
+                _lblSummaryConfig.Text = "Profile: Not configured yet — set up Mode, Cryptos & Wallet.";
+                return;
+            }
+            List<string> codes = new List<string>();
+            foreach (CoinConfigEntry c in _setup.coins) codes.Add(c.coin);
+            _lblSummaryConfig.Text = string.Format("Active Profile: {0} Mode  |  Shadow: {1}  |  Coins ({2}): {3}  |  Worker: {4}",
+                _setup.mode, _setup.shadowMode ? "ON" : "OFF", codes.Count, string.Join(", ", codes.ToArray()), _setup.worker);
         }
 
         private GroupBox CreateMinimalCard(string title, Point loc, Size sz)
@@ -878,6 +966,8 @@ namespace BeenMiner
                     }
                 }
                 RefreshConfigCoinSelector();
+                UpdateSummaryBar();
+                if (_setup.coins != null && _setup.coins.Count > 0) SetConfigExpanded(false);
             }
             catch (Exception ex)
             {
@@ -1256,8 +1346,13 @@ namespace BeenMiner
             JavaScriptSerializer js = new JavaScriptSerializer();
             File.WriteAllText(_setupPath, js.Serialize(_setup), Encoding.UTF8);
             ApplyShadowStartupRegistry(_chkShadow.Checked);
+            UpdateSummaryBar();
             Log("Saved configuration (" + mode + ", " + entries.Count + " coins, Shadow=" + _chkShadow.Checked + ").");
-            if (showMsg) MessageBox.Show("Configuration saved!", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (showMsg)
+            {
+                SetConfigExpanded(false);
+                MessageBox.Show("Configuration saved!", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
             return true;
         }
 
