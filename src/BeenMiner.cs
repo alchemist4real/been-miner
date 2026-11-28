@@ -146,7 +146,7 @@ namespace BeenMiner
 
     public class MainForm : Form
     {
-        private const string AppVersion = "1.0.1";
+        private const string AppVersion = "1.0.2";
         private const string LatestReleaseApi = "https://api.github.com/repos/alchemist4real/been-miner/releases/latest";
 
         [DllImport("user32.dll")]
@@ -189,6 +189,7 @@ namespace BeenMiner
         private CheckedListBox _clbCoins;
         private ListBox _lstConfigCoins;
         private TextBox _txtWallet;
+        private Label _lblWalletValid;
         private TextBox _txtPool;
         private TextBox _txtWorker;
         private Label _lblEarnedTotal;
@@ -484,21 +485,29 @@ namespace BeenMiner
             lblW.AutoSize = true;
 
             _txtWallet = new TextBox();
-            _txtWallet.Location = new Point(140, 46);
+            _txtWallet.Location = new Point(140, 44);
             _txtWallet.Size = new Size(286, 24);
             _txtWallet.BackColor = BgCanvas;
             _txtWallet.ForeColor = TextPrimary;
             _txtWallet.BorderStyle = BorderStyle.FixedSingle;
             _txtWallet.TextChanged += DraftField_Changed;
 
+            _lblWalletValid = new Label();
+            _lblWalletValid.Text = "";
+            _lblWalletValid.Font = new Font("Segoe UI", 7.5f);
+            _lblWalletValid.Location = new Point(140, 69);
+            _lblWalletValid.AutoSize = false;
+            _lblWalletValid.AutoEllipsis = true;
+            _lblWalletValid.Size = new Size(286, 15);
+
             Label lblP = new Label();
             lblP.Text = "Pool URL:";
             lblP.ForeColor = TextPrimary;
-            lblP.Location = new Point(140, 78);
+            lblP.Location = new Point(140, 86);
             lblP.AutoSize = true;
 
             _txtPool = new TextBox();
-            _txtPool.Location = new Point(140, 98);
+            _txtPool.Location = new Point(140, 105);
             _txtPool.Size = new Size(286, 24);
             _txtPool.BackColor = BgCanvas;
             _txtPool.ForeColor = TextPrimary;
@@ -508,11 +517,11 @@ namespace BeenMiner
             Label lblWk = new Label();
             lblWk.Text = "Worker Name:";
             lblWk.ForeColor = TextPrimary;
-            lblWk.Location = new Point(140, 130);
+            lblWk.Location = new Point(140, 134);
             lblWk.AutoSize = true;
 
             _txtWorker = new TextBox();
-            _txtWorker.Location = new Point(140, 150);
+            _txtWorker.Location = new Point(140, 154);
             _txtWorker.Size = new Size(162, 24);
             _txtWorker.BackColor = BgCanvas;
             _txtWorker.ForeColor = TextPrimary;
@@ -521,7 +530,7 @@ namespace BeenMiner
 
             _btnSave = new Button();
             _btnSave.Text = "Save Config";
-            _btnSave.Location = new Point(312, 148);
+            _btnSave.Location = new Point(312, 152);
             _btnSave.Size = new Size(114, 30);
             _btnSave.FlatStyle = FlatStyle.Flat;
             _btnSave.FlatAppearance.BorderSize = 0;
@@ -533,6 +542,7 @@ namespace BeenMiner
             grpWallet.Controls.Add(_lstConfigCoins);
             grpWallet.Controls.Add(lblW);
             grpWallet.Controls.Add(_txtWallet);
+            grpWallet.Controls.Add(_lblWalletValid);
             grpWallet.Controls.Add(lblP);
             grpWallet.Controls.Add(_txtPool);
             grpWallet.Controls.Add(lblWk);
@@ -907,6 +917,7 @@ namespace BeenMiner
             CoinSpec spec = _compatibleCoins.Find(delegate(CoinSpec c) { return c.Code == code; });
             _txtWallet.Text = _draftWallets.ContainsKey(code) ? _draftWallets[code] : "";
             _txtPool.Text = _draftPools.ContainsKey(code) ? _draftPools[code] : (spec != null ? spec.DefaultPool : "");
+            UpdateWalletValidationLabel(code, _txtWallet.Text);
         }
 
         private void DraftField_Changed(object sender, EventArgs e)
@@ -915,6 +926,80 @@ namespace BeenMiner
             if (string.IsNullOrEmpty(code)) return;
             _draftWallets[code] = _txtWallet.Text.Trim();
             _draftPools[code] = _txtPool.Text.Trim();
+            UpdateWalletValidationLabel(code, _txtWallet.Text.Trim());
+        }
+
+        private bool ValidateWalletAddress(string coin, string wallet, out string message)
+        {
+            if (string.IsNullOrWhiteSpace(wallet))
+            {
+                message = "Wallet address is empty.";
+                return false;
+            }
+            if (wallet.IndexOf(' ') >= 0)
+            {
+                message = "Wallet address cannot contain spaces.";
+                return false;
+            }
+            if (coin == "XMR")
+            {
+                if ((wallet.StartsWith("4") || wallet.StartsWith("8")) && (wallet.Length == 95 || wallet.Length == 106))
+                {
+                    message = "Valid Monero (XMR) address.";
+                    return true;
+                }
+                message = "Invalid XMR: must start with 4 or 8 (95 or 106 chars).";
+                return false;
+            }
+            if (coin == "BTC_NICEHASH")
+            {
+                if ((wallet.StartsWith("NH") && wallet.Length >= 30) ||
+                    (wallet.StartsWith("bc1") && wallet.Length >= 42 && wallet.Length <= 62) ||
+                    ((wallet.StartsWith("1") || wallet.StartsWith("3")) && wallet.Length >= 26 && wallet.Length <= 35))
+                {
+                    message = "Valid BTC / NiceHash address.";
+                    return true;
+                }
+                message = "Invalid BTC/NiceHash: start with NH, 1, 3, or bc1.";
+                return false;
+            }
+            if (coin == "ERG")
+            {
+                if (wallet.StartsWith("9") && wallet.Length >= 45 && wallet.Length <= 55)
+                {
+                    message = "Valid Ergo (ERG) address.";
+                    return true;
+                }
+                message = "Invalid ERG: mainnet address starts with 9 (~51 chars).";
+                return false;
+            }
+            if (coin == "VRSC" || coin == "RTM" || coin == "RVN")
+            {
+                if (wallet.StartsWith("R") && wallet.Length >= 30 && wallet.Length <= 36)
+                {
+                    message = "Valid " + coin + " address.";
+                    return true;
+                }
+                message = "Invalid " + coin + ": address must start with R (~34 chars).";
+                return false;
+            }
+            message = "Format OK.";
+            return true;
+        }
+
+        private void UpdateWalletValidationLabel(string coin, string wallet)
+        {
+            if (_lblWalletValid == null) return;
+            if (string.IsNullOrWhiteSpace(wallet))
+            {
+                _lblWalletValid.Text = "Enter a valid " + coin + " wallet address.";
+                _lblWalletValid.ForeColor = TextMuted;
+                return;
+            }
+            string msg;
+            bool ok = ValidateWalletAddress(coin, wallet, out msg);
+            _lblWalletValid.Text = msg;
+            _lblWalletValid.ForeColor = ok ? AccentGreen : Color.FromArgb(220, 38, 38);
         }
 
         private bool EnsureInformedConsent()
@@ -1119,11 +1204,17 @@ namespace BeenMiner
             string prio = mode == "Hard" ? "Normal" : "BelowNormal";
 
             List<CoinConfigEntry> entries = new List<CoinConfigEntry>();
+            List<string> invalidWallets = new List<string>();
             foreach (int idx in _clbCoins.CheckedIndices)
             {
                 CoinSpec spec = _compatibleCoins[idx];
                 string w = _draftWallets.ContainsKey(spec.Code) ? _draftWallets[spec.Code] : "";
                 string p = _draftPools.ContainsKey(spec.Code) && !string.IsNullOrEmpty(_draftPools[spec.Code]) ? _draftPools[spec.Code] : spec.DefaultPool;
+                string vMsg;
+                if (!string.IsNullOrEmpty(w) && !ValidateWalletAddress(spec.Code, w, out vMsg))
+                {
+                    invalidWallets.Add(spec.Code + ": " + vMsg);
+                }
                 entries.Add(new CoinConfigEntry
                 {
                     coin = spec.Code,
@@ -1136,6 +1227,16 @@ namespace BeenMiner
                     pool = p,
                     tls = spec.Tls
                 });
+            }
+
+            if (invalidWallets.Count > 0 && showMsg)
+            {
+                DialogResult warn = MessageBox.Show(
+                    "Some wallet addresses look invalid:\n\n" + string.Join("\n", invalidWallets.ToArray()) + "\n\nSave anyway?",
+                    "Wallet Address Validator",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (warn == DialogResult.No) return false;
             }
 
             _setup = new UserSetup
@@ -1254,25 +1355,24 @@ namespace BeenMiner
                 _lblStatusBadge.BackColor = Color.FromArgb(209, 250, 229);
                 _lblStatusBadge.ForeColor = Color.FromArgb(6, 95, 70);
             }
-            else if (!silent)
+
+            if (!silent && missingMiners.Count > 0)
+            {
+                if (launched == 0) SetCpuCap(100);
+                DialogResult dlAns = MessageBox.Show(
+                    "Miner binaries are missing for " + missingMiners.Count + " selected coin(s).\n\nDownload official open-source miner releases from GitHub automatically now?",
+                    "Been Miner - Download Miners",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (dlAns == DialogResult.Yes)
+                {
+                    DownloadMissingMinersAsync(missingMiners);
+                }
+            }
+            else if (launched == 0 && !silent)
             {
                 SetCpuCap(100);
-                if (missingMiners.Count > 0)
-                {
-                    DialogResult dlAns = MessageBox.Show(
-                        "Miner binaries are missing for " + missingMiners.Count + " selected coin(s).\n\nDownload official open-source miner releases from GitHub automatically now?",
-                        "Been Miner - Download Miners",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question);
-                    if (dlAns == DialogResult.Yes)
-                    {
-                        DownloadMissingMinersAsync(missingMiners);
-                    }
-                }
-                else
-                {
-                    MessageBox.Show("No miners could be started. Make sure your wallet address is filled in.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                MessageBox.Show("No miners could be started. Make sure your wallet address is filled in.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
