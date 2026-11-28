@@ -79,7 +79,23 @@ Or download `BeenMiner-Setup.exe` directly from the [Latest Release](https://git
 
 ---
 
-## 7. Build From Source (Developers)
+## 7. Manual Miner Installation & Official Download Links
+
+Been Miner can auto-download most miners when you click **START MINING**, or you can download the official open-source releases manually and place them in your `miners\` folder (`%LOCALAPPDATA%\Programs\BeenMiner\miners\` if installed via Setup):
+
+| Coin | Miner | Official Download Link (GitHub Releases) | Target Path Inside Install Folder |
+| :--- | :--- | :--- | :--- |
+| `XMR` / `BTC_NICEHASH` | **XMRig** | https://github.com/xmrig/xmrig/releases *(pick `windows-x64.zip`)* | `miners\xmrig\xmrig.exe` |
+| `VRSC` | **Hellminer** | https://github.com/hellcatz/hminer/releases | `miners\hellminer\hellminer.exe` |
+| `RTM` | **cpuminer-gr** | https://github.com/WyvernTKC/cpuminer-gr-avx2/releases *(pick `windows.7z`)* | `miners\cpuminer-gr\cpuminer-avx2.exe` |
+| `ERG` | **lolMiner** | https://github.com/Lolliedieb/lolMiner-releases/releases *(pick `Win64.zip`)* | `miners\lolMiner\lolMiner.exe` |
+| `RVN` | **Rigel** | https://github.com/rigelminer/rigel/releases *(pick `win.zip`)* | `miners\rigel\rigel.exe` |
+
+> **Windows Defender Note:** Windows Security often flags third-party crypto miners as PUA (*Potentially Unwanted Application*). If a file disappears after extracting, allow the `miners\` folder in **Windows Security → Virus & threat protection**.
+
+---
+
+## 8. Build From Source (Developers)
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\Build-BeenMiner.ps1
