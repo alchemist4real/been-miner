@@ -27,6 +27,7 @@ $SetupExe = Join-Path $Root "BeenMiner-Setup.exe"
     /r:System.Windows.Forms.dll `
     /r:System.Management.dll `
     /r:System.Web.Extensions.dll `
+    /r:System.IO.Compression.FileSystem.dll `
     "$AppSrc"
 
 if ($LASTEXITCODE -ne 0) { throw "BeenMiner.exe compilation failed" }

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.IO.Compression;
 using System.Management;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -1197,6 +1198,7 @@ namespace BeenMiner
             int launched = 0;
             int threads = Math.Max(1, (int)Math.Floor(_threads * (_setup.threadsHint / 100.0)));
             ProcessPriorityClass prio = _setup.priority == "Normal" ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal;
+            List<CoinConfigEntry> missingMiners = new List<CoinConfigEntry>();
 
             foreach (CoinConfigEntry entry in _setup.coins)
             {
@@ -1209,6 +1211,7 @@ namespace BeenMiner
                 if (!File.Exists(exePath))
                 {
                     Log("Skip " + entry.coin + ": miner binary not found at " + entry.exeRelPath);
+                    missingMiners.Add(entry);
                     continue;
                 }
 
@@ -1253,8 +1256,23 @@ namespace BeenMiner
             }
             else if (!silent)
             {
-                MessageBox.Show("No miners could be started. Make sure your wallet address is filled in and the miner .exe is placed in the miners\\ folder.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 SetCpuCap(100);
+                if (missingMiners.Count > 0)
+                {
+                    DialogResult dlAns = MessageBox.Show(
+                        "Miner binaries are missing for " + missingMiners.Count + " selected coin(s).\n\nDownload official open-source miner releases from GitHub automatically now?",
+                        "Been Miner - Download Miners",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+                    if (dlAns == DialogResult.Yes)
+                    {
+                        DownloadMissingMinersAsync(missingMiners);
+                    }
+                }
+                else
+                {
+                    MessageBox.Show("No miners could be started. Make sure your wallet address is filled in.", "Been Miner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -1587,6 +1605,104 @@ namespace BeenMiner
             {
                 MessageBox.Show("Auto-update failed: " + ex.Message, "Been Miner Updater", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private void DownloadMissingMinersAsync(List<CoinConfigEntry> missing)
+        {
+            _btnStartStop.Enabled = false;
+            _btnStartStop.Text = "DOWNLOADING...";
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                JavaScriptSerializer js = new JavaScriptSerializer();
+                HashSet<string> done = new HashSet<string>();
+
+                foreach (CoinConfigEntry entry in missing)
+                {
+                    if (done.Contains(entry.minerName)) continue;
+                    done.Add(entry.minerName);
+
+                    string apiUrl = null;
+                    string assetMatch = "win";
+                    if (entry.minerName == "xmrig") { apiUrl = "https://api.github.com/repos/xmrig/xmrig/releases/latest"; assetMatch = "msvc-win64.zip"; }
+                    else if (entry.minerName == "lolMiner") { apiUrl = "https://api.github.com/repos/Lolliedieb/lolMiner-releases/releases/latest"; assetMatch = "Win64.zip"; }
+                    else if (entry.minerName == "rigel") { apiUrl = "https://api.github.com/repos/rigelminer/rigel/releases/latest"; assetMatch = "win.zip"; }
+                    else if (entry.minerName == "cpuminer-gr") { apiUrl = "https://api.github.com/repos/WyvernTKC/cpuminer-gr-avx2/releases/latest"; assetMatch = "win64.zip"; }
+
+                    if (apiUrl == null)
+                    {
+                        this.BeginInvoke(new Action(delegate { Log("Auto-download not mapped for " + entry.minerName + ". Place binary manually at " + entry.exeRelPath); }));
+                        continue;
+                    }
+
+                    try
+                    {
+                        this.BeginInvoke(new Action(delegate { Log("Fetching official release for " + entry.minerName + "..."); }));
+                        using (WebClient wc = new WebClient())
+                        {
+                            wc.Headers.Add("User-Agent", "BeenMiner/" + AppVersion);
+                            string json = wc.DownloadString(apiUrl);
+                            Dictionary<string, object> rel = js.Deserialize<Dictionary<string, object>>(json);
+                            string zipUrl = null;
+                            if (rel != null && rel.ContainsKey("assets") && rel["assets"] is System.Collections.ArrayList)
+                            {
+                                foreach (object item in (System.Collections.ArrayList)rel["assets"])
+                                {
+                                    Dictionary<string, object> asset = item as Dictionary<string, object>;
+                                    if (asset == null) continue;
+                                    string name = Convert.ToString(asset["name"]);
+                                    if (name.IndexOf(assetMatch, StringComparison.OrdinalIgnoreCase) >= 0 && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        zipUrl = Convert.ToString(asset["browser_download_url"]);
+                                        break;
+                                    }
+                                }
+                            }
+                            if (string.IsNullOrEmpty(zipUrl))
+                            {
+                                this.BeginInvoke(new Action(delegate { Log("No .zip asset found for " + entry.minerName + " (may need manual download)."); }));
+                                continue;
+                            }
+
+                            string tmpDir = Path.Combine(_baseDir, "miners\\_tmp_" + entry.minerName);
+                            string zipFile = tmpDir + ".zip";
+                            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+                            if (File.Exists(zipFile)) File.Delete(zipFile);
+
+                            this.BeginInvoke(new Action(delegate { Log("Downloading " + entry.minerName + "..."); }));
+                            wc.DownloadFile(zipUrl, zipFile);
+                            ZipFile.ExtractToDirectory(zipFile, tmpDir);
+                            File.Delete(zipFile);
+
+                            string targetExeName = Path.GetFileName(entry.exeRelPath);
+                            string[] found = Directory.GetFiles(tmpDir, targetExeName, SearchOption.AllDirectories);
+                            if (found.Length > 0)
+                            {
+                                string srcFolder = Path.GetDirectoryName(found[0]);
+                                string destFolder = Path.GetDirectoryName(Path.Combine(_baseDir, entry.exeRelPath));
+                                Directory.CreateDirectory(destFolder);
+                                foreach (string f in Directory.GetFiles(srcFolder))
+                                {
+                                    File.Copy(f, Path.Combine(destFolder, Path.GetFileName(f)), true);
+                                }
+                                this.BeginInvoke(new Action(delegate { Log("Installed " + entry.minerName + " to " + destFolder); }));
+                            }
+                            Directory.Delete(tmpDir, true);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        this.BeginInvoke(new Action(delegate { Log("Download error (" + entry.minerName + "): " + ex.Message + " (If blocked by Windows Defender, allow the miners\\ folder)."); }));
+                    }
+                }
+
+                this.BeginInvoke(new Action(delegate
+                {
+                    _btnStartStop.Enabled = true;
+                    _btnStartStop.Text = "START MINING";
+                    StartMining(true);
+                }));
+            });
         }
 
         private void Log(string msg)
