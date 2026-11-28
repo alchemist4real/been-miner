@@ -192,9 +192,19 @@ namespace BeenMiner
         private TextBox _txtWorker;
         private Label _lblEarnedTotal;
         private Label _lblSessionInfo;
+        private Label _lblLiveRates;
         private TextBox _txtLog;
         private Button _btnStartStop;
         private Button _btnSave;
+
+        // Live public API rates (defaults used until fetched)
+        private double _rateIdr = 16000.0;
+        private double _rateEur = 0.92;
+        private double _rateSgd = 1.34;
+        private double _rateJpy = 150.0;
+        private double _rateMyr = 4.45;
+        private string _cryptoPriceLine = "Live Crypto: fetching from CoinGecko...";
+        private int _rateTickCounter = 0;
 
         private readonly Dictionary<string, string> _draftWallets = new Dictionary<string, string>();
         private readonly Dictionary<string, string> _draftPools = new Dictionary<string, string>();
@@ -249,6 +259,7 @@ namespace BeenMiner
                         RefreshEarnedPanel();
                         StartMining(true);
                         CheckForUpdatesAsync(true);
+                        FetchLiveRatesAsync();
                     }));
                 });
             }
@@ -266,6 +277,7 @@ namespace BeenMiner
                             LoadSetup();
                             RefreshEarnedPanel();
                             CheckForUpdatesAsync(true);
+                            FetchLiveRatesAsync();
                         }));
                     });
                 };
@@ -527,24 +539,54 @@ namespace BeenMiner
             grpWallet.Controls.Add(_btnSave);
 
             // Card 4: Crypto Earned Dashboard
-            GroupBox grpEarned = CreateMinimalCard("Crypto Earned Dashboard", new Point(466, 228), new Size(442, 122));
+            GroupBox grpEarned = CreateMinimalCard("Crypto Earned & Live Multi-Currency", new Point(466, 228), new Size(442, 122));
             grpEarned.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _lblEarnedTotal = new Label();
-            _lblEarnedTotal.Text = "Est. Total: $0.00000 USD";
-            _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 14f, FontStyle.Bold);
+            _lblEarnedTotal.Text = "Total Asset: Rp 0 IDR ($0.00000)";
+            _lblEarnedTotal.Font = new Font("Segoe UI Semibold", 11.5f, FontStyle.Bold);
             _lblEarnedTotal.ForeColor = AccentGreen;
-            _lblEarnedTotal.Location = new Point(14, 28);
-            _lblEarnedTotal.AutoSize = true;
+            _lblEarnedTotal.Location = new Point(14, 24);
+            _lblEarnedTotal.AutoSize = false;
+            _lblEarnedTotal.AutoEllipsis = true;
+            _lblEarnedTotal.Size = new Size(318, 24);
+            _lblEarnedTotal.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Button btnRefreshRates = new Button();
+            btnRefreshRates.Text = "Refresh Rates";
+            btnRefreshRates.Size = new Size(94, 24);
+            btnRefreshRates.Location = new Point(336, 23);
+            btnRefreshRates.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnRefreshRates.FlatStyle = FlatStyle.Flat;
+            btnRefreshRates.FlatAppearance.BorderColor = BorderSubtle;
+            btnRefreshRates.BackColor = BgCanvas;
+            btnRefreshRates.ForeColor = TextPrimary;
+            btnRefreshRates.Font = new Font("Segoe UI", 8f);
+            btnRefreshRates.Click += delegate { FetchLiveRatesAsync(); };
 
             _lblSessionInfo = new Label();
-            _lblSessionInfo.Text = "Active Session: 0.0 min | Cumulative: 0.0 min";
-            _lblSessionInfo.ForeColor = TextMuted;
-            _lblSessionInfo.Location = new Point(14, 62);
-            _lblSessionInfo.Size = new Size(412, 48);
+            _lblSessionInfo.Text = "Session: 0.0 min | Total: 0.0 min";
+            _lblSessionInfo.ForeColor = TextPrimary;
+            _lblSessionInfo.Font = new Font("Segoe UI", 8.5f);
+            _lblSessionInfo.Location = new Point(14, 52);
+            _lblSessionInfo.AutoSize = false;
+            _lblSessionInfo.AutoEllipsis = true;
+            _lblSessionInfo.Size = new Size(416, 20);
+            _lblSessionInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _lblLiveRates = new Label();
+            _lblLiveRates.Text = "Live Rates: fetching...";
+            _lblLiveRates.ForeColor = TextMuted;
+            _lblLiveRates.Font = new Font("Segoe UI", 8f);
+            _lblLiveRates.Location = new Point(14, 74);
+            _lblLiveRates.AutoSize = false;
+            _lblLiveRates.Size = new Size(416, 40);
+            _lblLiveRates.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             grpEarned.Controls.Add(_lblEarnedTotal);
+            grpEarned.Controls.Add(btnRefreshRates);
             grpEarned.Controls.Add(_lblSessionInfo);
+            grpEarned.Controls.Add(_lblLiveRates);
 
             // Action Buttons + Log
             _btnStartStop = new Button();
@@ -1252,6 +1294,12 @@ namespace BeenMiner
         private void MonitorTimer_Tick(object sender, EventArgs e)
         {
             UpdatePowerTempLabel();
+            _rateTickCounter++;
+            if (_rateTickCounter >= 12)
+            {
+                _rateTickCounter = 0;
+                FetchLiveRatesAsync();
+            }
             if (!_isMining) return;
 
             double dayFrac = 5.0 / 86400.0;
@@ -1357,8 +1405,77 @@ namespace BeenMiner
         private void RefreshEarnedPanel()
         {
             double sessMin = _isMining ? (DateTime.Now - _sessionStart).TotalMinutes : 0;
-            _lblEarnedTotal.Text = string.Format("Est. Total: ${0:F5} USD", _stats.totalEstUsd);
-            _lblSessionInfo.Text = string.Format("Active Session: {0:F1} min  |  Cumulative: {1:F1} min\r\nActual payout balances are tracked by your mining pool.", sessMin, _stats.totalMinutes);
+            double usd = _stats != null ? _stats.totalEstUsd : 0;
+            double idr = usd * _rateIdr;
+            double eur = usd * _rateEur;
+            double sgd = usd * _rateSgd;
+            double jpy = usd * _rateJpy;
+            double myr = usd * _rateMyr;
+
+            _lblEarnedTotal.Text = string.Format("Total Asset: Rp {0:N0} IDR  (${1:F5})", idr, usd);
+            _lblSessionInfo.Text = string.Format("Session: {0:F1}m | Total: {1:F1}m | EUR {2:F4} | SGD {3:F4} | JPY {4:F2} | MYR {5:F4}",
+                sessMin, (_stats != null ? _stats.totalMinutes : 0), eur, sgd, jpy, myr);
+            if (_lblLiveRates != null)
+            {
+                _lblLiveRates.Text = string.Format("FX 1 USD = Rp {0:N0} | €{1:F2} | S${2:F2} | ¥{3:F0} | RM{4:F2}\r\n{5}",
+                    _rateIdr, _rateEur, _rateSgd, _rateJpy, _rateMyr, _cryptoPriceLine);
+            }
+        }
+
+        private void FetchLiveRatesAsync()
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    JavaScriptSerializer js = new JavaScriptSerializer();
+                    using (WebClient wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "BeenMiner/" + AppVersion);
+                        string fxJson = wc.DownloadString("https://open.er-api.com/v6/latest/USD");
+                        Dictionary<string, object> fx = js.Deserialize<Dictionary<string, object>>(fxJson);
+                        if (fx != null && fx.ContainsKey("rates"))
+                        {
+                            Dictionary<string, object> rates = fx["rates"] as Dictionary<string, object>;
+                            if (rates != null)
+                            {
+                                if (rates.ContainsKey("IDR")) _rateIdr = Convert.ToDouble(rates["IDR"]);
+                                if (rates.ContainsKey("EUR")) _rateEur = Convert.ToDouble(rates["EUR"]);
+                                if (rates.ContainsKey("SGD")) _rateSgd = Convert.ToDouble(rates["SGD"]);
+                                if (rates.ContainsKey("JPY")) _rateJpy = Convert.ToDouble(rates["JPY"]);
+                                if (rates.ContainsKey("MYR")) _rateMyr = Convert.ToDouble(rates["MYR"]);
+                            }
+                        }
+
+                        string cgJson = wc.DownloadString("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,monero,ergo,ravencoin&vs_currencies=idr");
+                        Dictionary<string, object> cg = js.Deserialize<Dictionary<string, object>>(cgJson);
+                        if (cg != null)
+                        {
+                            string btc = ExtractIdr(cg, "bitcoin");
+                            string xmr = ExtractIdr(cg, "monero");
+                            string erg = ExtractIdr(cg, "ergo");
+                            string rvn = ExtractIdr(cg, "ravencoin");
+                            _cryptoPriceLine = string.Format("Live IDR: BTC {0} | XMR {1} | ERG {2} | RVN {3}", btc, xmr, erg, rvn);
+                        }
+                    }
+
+                    this.BeginInvoke(new Action(RefreshEarnedPanel));
+                }
+                catch
+                {
+                    // Keep last known / default rates quietly if offline
+                }
+            });
+        }
+
+        private string ExtractIdr(Dictionary<string, object> cg, string id)
+        {
+            if (!cg.ContainsKey(id)) return "N/A";
+            Dictionary<string, object> obj = cg[id] as Dictionary<string, object>;
+            if (obj == null || !obj.ContainsKey("idr")) return "N/A";
+            double val = Convert.ToDouble(obj["idr"]);
+            return val >= 1000 ? string.Format("Rp{0:N0}", val) : string.Format("Rp{0:F0}", val);
         }
 
         private void CheckForUpdatesAsync(bool silent)
